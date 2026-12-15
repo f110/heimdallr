@@ -17,157 +17,100 @@ import (
 	"go.f110.dev/heimdallr/pkg/testing/btesting"
 )
 
-func TestEtcdController(t *testing.T) {
+func TestEtcdController_PersistentVolumeClaim(t *testing.T) {
+	t.Parallel()
+	f := framework.New(t, RESTConfig)
+	defer f.Execute()
+
+	const namespace = "e2e-etcd-pvc"
+	describeEtcdControllerInNamespace(f, namespace, func(s *btesting.Scenario) {
+		s.Context("creates a new cluster with PersistentVolumeClaim", func(s *btesting.Scenario) {
+			s.Subject(func(_ context.Context, m *btesting.Matcher) {
+				f.EtcdClusters.Setup(m, k8sfactory.Name("pvc"), k8sfactory.Namespace(namespace), etcd.PersistentData)
+			})
+			s.Defer(func() { f.EtcdClusters.EtcdCluster("pvc").Destroy(f.Client()) })
+
+			s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
+				f.EtcdClusters.EtcdCluster("pvc").NumOfPods(m, 3)
+			})
+
+			s.It("should have persistent volume", func(_ context.Context, m *btesting.Matcher) {
+				f.EtcdClusters.EtcdCluster("pvc").HavePVC(m)
+			})
+		})
+	})
+}
+
+func TestEtcdController_EmptyDir(t *testing.T) {
+	t.Parallel()
+	f := framework.New(t, RESTConfig)
+	defer f.Execute()
+
+	const namespace = "e2e-etcd-emptydir"
+	describeEtcdControllerInNamespace(f, namespace, func(s *btesting.Scenario) {
+		s.Context("creates a new cluster with EmptyDir", func(s *btesting.Scenario) {
+			s.Subject(func(_ context.Context, m *btesting.Matcher) {
+				f.EtcdClusters.Setup(m, k8sfactory.Name("memory"), k8sfactory.Namespace(namespace))
+			})
+			s.Defer(func() { f.EtcdClusters.EtcdCluster("memory").Destroy(f.Client()) })
+
+			s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
+				f.EtcdClusters.EtcdCluster("memory").NumOfPods(m, 3)
+			})
+
+			s.It("should have EmptyDir volume", func(_ context.Context, m *btesting.Matcher) {
+				f.EtcdClusters.EtcdCluster("memory").HaveEmptyDir(m)
+			})
+		})
+	})
+}
+
+func TestEtcdController_UpdatePatchVersion(t *testing.T) {
+	t.Parallel()
+	f := framework.New(t, RESTConfig)
+	defer f.Execute()
+
+	const namespace = "e2e-etcd-update-patch"
+	describeEtcdControllerInNamespace(f, namespace, func(s *btesting.Scenario) {
+		s.Context("updates the cluster between patch versions", func(s *btesting.Scenario) {
+			describeUpdate(s, f, namespace, "update", "v3.5.33", "v3.5.34")
+		})
+	})
+}
+
+func TestEtcdController_UpdateMinorVersion(t *testing.T) {
+	t.Parallel()
+	f := framework.New(t, RESTConfig)
+	defer f.Execute()
+
+	const namespace = "e2e-etcd-update-minor"
+	describeEtcdControllerInNamespace(f, namespace, func(s *btesting.Scenario) {
+		s.Context("updates the cluster between minor versions", func(s *btesting.Scenario) {
+			describeUpdate(s, f, namespace, "update-mm", "v3.5.34", "v3.6.15")
+		})
+	})
+}
+
+func TestEtcdController_UpdateFromV34(t *testing.T) {
+	t.Parallel()
+	f := framework.New(t, RESTConfig)
+	defer f.Execute()
+
+	const namespace = "e2e-etcd-update-v34"
+	describeEtcdControllerInNamespace(f, namespace, func(s *btesting.Scenario) {
+		s.Context("updates the cluster from v3.4 that uses the shell to v3.5", func(s *btesting.Scenario) {
+			describeUpdate(s, f, namespace, "update-v34", "v3.4.18", "v3.5.34")
+		})
+	})
+}
+
+// TestEtcdController_RestoreFromBackup uses the operator of the suite because the namespaced operator can't read MinIO in the default namespace.
+func TestEtcdController_RestoreFromBackup(t *testing.T) {
 	t.Parallel()
 	f := framework.New(t, RESTConfig)
 	defer f.Execute()
 
 	f.Describe("EtcdController", func(s *btesting.Scenario) {
-		s.Context("creates a new cluster", func(s *btesting.Scenario) {
-			s.Context("with PersistentVolumeClaim", func(s *btesting.Scenario) {
-				s.Subject(func(_ context.Context, m *btesting.Matcher) {
-					f.EtcdClusters.Setup(m, k8sfactory.Name("pvc"), etcd.PersistentData)
-				})
-				s.Defer(func() { f.EtcdClusters.EtcdCluster("pvc").Destroy(f.Client()) })
-
-				s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
-					f.EtcdClusters.EtcdCluster("pvc").NumOfPods(m, 3)
-				})
-
-				s.It("should have persistent volume", func(_ context.Context, m *btesting.Matcher) {
-					f.EtcdClusters.EtcdCluster("pvc").HavePVC(m)
-				})
-			})
-
-			s.Context("with EmptyDir", func(s *btesting.Scenario) {
-				s.Subject(func(_ context.Context, m *btesting.Matcher) {
-					f.EtcdClusters.Setup(m, k8sfactory.Name("memory"))
-				})
-				s.Defer(func() { f.EtcdClusters.EtcdCluster("memory").Destroy(f.Client()) })
-
-				s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
-					f.EtcdClusters.EtcdCluster("memory").NumOfPods(m, 3)
-				})
-
-				s.It("should have EmptyDir volume", func(_ context.Context, m *btesting.Matcher) {
-					f.EtcdClusters.EtcdCluster("memory").HaveEmptyDir(m)
-				})
-			})
-		})
-
-		s.Context("updates the cluster", func(s *btesting.Scenario) {
-			s.Context("between patch versions", func(s *btesting.Scenario) {
-				s.Defer(func() { f.EtcdClusters.EtcdCluster("update").Destroy(f.Client()) })
-
-				s.Step("create new cluster", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.Setup(m, k8sfactory.Name("update"))
-					})
-
-					s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update").NumOfPods(m, 3)
-					})
-				})
-
-				s.Step("edit version", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update").Update(m, f.Client(), etcd.Version("v3.5.34"))
-						f.EtcdClusters.EtcdCluster("update").WaitBecome(m, f.Client(), etcdv1alpha2.EtcdClusterPhaseUpdating)
-					})
-
-					s.It("should be ready", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update").Ready(m)
-					})
-				})
-
-				s.Step("wait for running", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						ec := f.EtcdClusters.EtcdCluster("update").EtcdCluster
-						m.NotNil(ec)
-						m.Must(e2eutil.WaitForStatusOfEtcdClusterBecome(f.Client(), ec, etcdv1alpha2.EtcdClusterPhaseRunning, 10*time.Minute))
-					})
-
-					s.It("all pods should have updated", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update").EqualVersion(m, "v3.5.34")
-					})
-				})
-			})
-
-			s.Context("between minor versions", func(s *btesting.Scenario) {
-				s.Defer(func() { f.EtcdClusters.EtcdCluster("update-mm").Destroy(f.Client()) })
-
-				s.Step("create the new cluster that is v3.5", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.Setup(m, k8sfactory.Name("update-mm"), etcd.Version("v3.5.34"))
-					})
-
-					s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-mm").NumOfPods(m, 3)
-					})
-				})
-
-				s.Step("edit version to v3.6", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-mm").Update(m, f.Client(), etcd.Version("v3.6.15"))
-						f.EtcdClusters.EtcdCluster("update-mm").WaitBecome(m, f.Client(), etcdv1alpha2.EtcdClusterPhaseUpdating)
-					})
-
-					s.It("should be ready", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-mm").Ready(m)
-					})
-				})
-
-				s.Step("wait for running", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						ec := f.EtcdClusters.EtcdCluster("update-mm").EtcdCluster
-						m.NotNil(ec)
-						m.Must(e2eutil.WaitForStatusOfEtcdClusterBecome(f.Client(), ec, etcdv1alpha2.EtcdClusterPhaseRunning, 10*time.Minute))
-					})
-
-					s.It("all pods should have updated", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-mm").EqualVersion(m, "v3.6.15")
-					})
-				})
-			})
-
-			s.Context("from v3.4 that uses the shell to v3.5", func(s *btesting.Scenario) {
-				s.Defer(func() { f.EtcdClusters.EtcdCluster("update-v34").Destroy(f.Client()) })
-
-				s.Step("create the new cluster that is v3.4", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.Setup(m, k8sfactory.Name("update-v34"), etcd.Version("v3.4.18"))
-					})
-
-					s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-v34").NumOfPods(m, 3)
-					})
-				})
-
-				s.Step("edit version to v3.5", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-v34").Update(m, f.Client(), etcd.Version("v3.5.34"))
-						f.EtcdClusters.EtcdCluster("update-v34").WaitBecome(m, f.Client(), etcdv1alpha2.EtcdClusterPhaseUpdating)
-					})
-
-					s.It("should be ready", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-v34").Ready(m)
-					})
-				})
-
-				s.Step("wait for running", func(s *btesting.Scenario) {
-					s.Subject(func(_ context.Context, m *btesting.Matcher) {
-						ec := f.EtcdClusters.EtcdCluster("update-v34").EtcdCluster
-						m.NotNil(ec)
-						m.Must(e2eutil.WaitForStatusOfEtcdClusterBecome(f.Client(), ec, etcdv1alpha2.EtcdClusterPhaseRunning, 10*time.Minute))
-					})
-
-					s.It("all pods should have updated", func(_ context.Context, m *btesting.Matcher) {
-						f.EtcdClusters.EtcdCluster("update-v34").EqualVersion(m, "v3.5.34")
-					})
-				})
-			})
-		})
-
 		s.Context("restore from backup", func(s *btesting.Scenario) {
 			var dataPutTime time.Time
 			const testDataKey = "e2e-test-data"
@@ -272,6 +215,54 @@ func TestEtcdController(t *testing.T) {
 					m.Equal("ok-test", string(response.Kvs[0].Value))
 				})
 			})
+		})
+	})
+}
+
+// describeEtcdControllerInNamespace describes the scenario of EtcdController with the operator that watches only namespace.
+func describeEtcdControllerInNamespace(f *framework.Framework, namespace string, fn func(s *btesting.Scenario)) {
+	f.Describe("EtcdController", func(s *btesting.Scenario) {
+		s.BeforeAll(func(_ context.Context, m *btesting.Matcher) { f.DeployNamespacedOperator(m, namespace) })
+		s.Defer(func() { f.DeleteNamespacedOperator(namespace) })
+
+		fn(s)
+	})
+}
+
+// describeUpdate describes the steps that create the cluster of fromVersion and update it to toVersion.
+func describeUpdate(s *btesting.Scenario, f *framework.Framework, namespace, name, fromVersion, toVersion string) {
+	s.Defer(func() { f.EtcdClusters.EtcdCluster(name).Destroy(f.Client()) })
+
+	s.Step("create the new cluster that is "+fromVersion, func(s *btesting.Scenario) {
+		s.Subject(func(_ context.Context, m *btesting.Matcher) {
+			f.EtcdClusters.Setup(m, k8sfactory.Name(name), k8sfactory.Namespace(namespace), etcd.Version(fromVersion))
+		})
+
+		s.It("should have 3 pods", func(_ context.Context, m *btesting.Matcher) {
+			f.EtcdClusters.EtcdCluster(name).NumOfPods(m, 3)
+		})
+	})
+
+	s.Step("edit version to "+toVersion, func(s *btesting.Scenario) {
+		s.Subject(func(_ context.Context, m *btesting.Matcher) {
+			f.EtcdClusters.EtcdCluster(name).Update(m, f.Client(), etcd.Version(toVersion))
+			f.EtcdClusters.EtcdCluster(name).WaitBecome(m, f.Client(), etcdv1alpha2.EtcdClusterPhaseUpdating)
+		})
+
+		s.It("should be ready", func(_ context.Context, m *btesting.Matcher) {
+			f.EtcdClusters.EtcdCluster(name).Ready(m)
+		})
+	})
+
+	s.Step("wait for running", func(s *btesting.Scenario) {
+		s.Subject(func(_ context.Context, m *btesting.Matcher) {
+			ec := f.EtcdClusters.EtcdCluster(name).EtcdCluster
+			m.NotNil(ec)
+			m.Must(e2eutil.WaitForStatusOfEtcdClusterBecome(f.Client(), ec, etcdv1alpha2.EtcdClusterPhaseRunning, 10*time.Minute))
+		})
+
+		s.It("all pods should have updated", func(_ context.Context, m *btesting.Matcher) {
+			f.EtcdClusters.EtcdCluster(name).EqualVersion(m, toVersion)
 		})
 	})
 }
