@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -82,4 +83,31 @@ func TestTracker(t *testing.T) {
 	buf, err := xml.MarshalIndent(junitTestSuites, "", "  ")
 	require.NoError(t, err)
 	t.Log(string(buf))
+}
+
+func TestTracker_Parallel(t *testing.T) {
+	junitFile := filepath.Join(t.TempDir(), "junit.xml")
+	names := []string{"a", "b", "c", "d"}
+	t.Run("group", func(t *testing.T) {
+		for _, name := range names {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				b := New(t, junitFile, false)
+				b.Describe(name, func(s *Scenario) {
+					s.It("ok", func(_ context.Context, m *Matcher) { m.True(true) })
+				})
+				b.Execute("")
+			})
+		}
+	})
+
+	buf, err := os.ReadFile(junitFile)
+	require.NoError(t, err)
+	var got JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(buf, &got))
+	var suiteNames []string
+	for _, v := range got.TestSuites {
+		suiteNames = append(suiteNames, v.Name)
+	}
+	assert.Subset(t, suiteNames, names)
 }
