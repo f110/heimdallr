@@ -35,7 +35,7 @@ func New(t *testing.T, junitFile string, step bool) *BehaviorDriven {
 	return &BehaviorDriven{
 		t:         t,
 		junitFile: junitFile,
-		tracker:   DefaultTracker,
+		tracker:   &Tracker{},
 		child:     make([]*Scenario, 0),
 		step:      step,
 	}
@@ -43,7 +43,10 @@ func New(t *testing.T, junitFile string, step bool) *BehaviorDriven {
 
 func (b *BehaviorDriven) Execute(format string) {
 	if b.junitFile != "" {
-		defer DefaultTracker.Save(b.junitFile)
+		defer func() {
+			DefaultTracker.merge(b.tracker)
+			DefaultTracker.Save(b.junitFile)
+		}()
 	}
 
 	// 1st phase:
@@ -612,10 +615,15 @@ var DefaultTracker = &Tracker{}
 
 type Tracker struct {
 	Suites []*testSuite
+
+	mu sync.Mutex
 }
 
 func (t *Tracker) Save(path string) {
-	junitTestSuites := NewJUnitTestSuites(DefaultTracker)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	junitTestSuites := NewJUnitTestSuites(t)
 	buf, err := xml.MarshalIndent(junitTestSuites, "", " ")
 	if err != nil {
 		return
@@ -625,6 +633,13 @@ func (t *Tracker) Save(path string) {
 	if err != nil {
 		log.Print(err)
 	}
+}
+
+func (t *Tracker) merge(other *Tracker) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.Suites = append(t.Suites, other.Suites...)
 }
 
 type testSuite struct {
