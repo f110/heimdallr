@@ -761,6 +761,7 @@ func (r *HeimdallrProxy) ConfigForMain() (*corev1.ConfigMap, error) {
 			ClientSecretFile: fmt.Sprintf("%s/%s", identityProviderSecretPath, r.Spec.IdentityProvider.ClientSecretRef.Key),
 			ExtraScopes:      []string{"email"},
 			RedirectUrl:      r.Spec.IdentityProvider.RedirectUrl,
+			Issuer:           r.Spec.IdentityProvider.Issuer,
 		},
 		Datastore: &configv2.Datastore{
 			DatastoreEtcd: &configv2.DatastoreEtcd{

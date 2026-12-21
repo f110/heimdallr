@@ -123,8 +123,9 @@ func TestHeimdallrProxy_EtcdCluster(t *testing.T) {
 	})
 }
 
-func TestHeimdallrProxy_TokenExpiration(t *testing.T) {
-	p := proxy.Factory(nil, proxy.EtcdDataStore, proxy.IdentityProvider("google", "client-id", "client-secret", "secret"), proxy.CookieSession)
+func TestHeimdallrProxy_Config(t *testing.T) {
+	p := proxy.Factory(nil, proxy.EtcdDataStore, proxy.IdentityProvider("custom", "client-id", "client-secret", "secret"), proxy.CookieSession)
+	p.Spec.IdentityProvider.Issuer = "https://login.example.com"
 	p.Spec.TokenExpiration = &metav1.Duration{Duration: int64(time.Hour)}
 	hp := NewHeimdallrProxy(HeimdallrProxyParams{Spec: p})
 	hp.Datastore = &etcdv1alpha2.EtcdCluster{Status: etcdv1alpha2.EtcdClusterStatus{ClientEndpoint: "https://etcd.example.com:2379"}}
@@ -140,6 +141,9 @@ func TestHeimdallrProxy_TokenExpiration(t *testing.T) {
 			conf := &configv2.Config{}
 			require.NoError(t, yaml.Unmarshal([]byte(configMap.Data[configFilename]), conf))
 			assert.Equal(t, time.Hour, conf.AccessProxy.GetTokenExpiration())
+			if name == "Main" {
+				assert.Equal(t, "https://login.example.com", conf.IdentityProvider.Issuer)
+			}
 		})
 	}
 }
