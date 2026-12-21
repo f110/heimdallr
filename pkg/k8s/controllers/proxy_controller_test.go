@@ -375,6 +375,53 @@ func TestProxyController(t *testing.T) {
 		}
 	})
 
+	t.Run("Remove the field from the object which has no managed fields", func(t *testing.T) {
+		t.Parallel()
+
+		runner, controller := newProxyController(t)
+
+		p, clientSecret, backends, roles, rpcPermissions, roleBindings, services := newProxy("test")
+		registerFixtures(runner, clientSecret, backends, roles, rpcPermissions, roleBindings, services)
+
+		hp := newHeimdallrProxy(controller.serviceLister, p, backends, roles, roleBindings, rpcPermissions)
+		ec, _ := hp.EtcdCluster()
+		ec = etcd.Factory(ec, etcd.Ready)
+		runner.RegisterFixtures(hp.PrepareCompleted(ec)...)
+		hp.Datastore = ec
+		runner.RegisterFixtures(ec)
+		for _, v := range hp.Secrets() {
+			s, err := v.Create()
+			require.NoError(t, err)
+			runner.RegisterFixtures(s)
+		}
+		err := hp.Init(controller.secretLister)
+		require.NoError(t, err)
+		pcs, err := hp.IdealRPCServer()
+		require.NoError(t, err)
+		pcs.Deployment.Spec.Template.Spec.Containers[0].LivenessProbe = k8sfactory.GRPCProbe(rpcMetricsServerPort)
+		for _, v := range pcs.Service {
+			runner.RegisterFixtures(v)
+		}
+		for _, v := range pcs.ConfigMaps {
+			runner.RegisterFixtures(v)
+		}
+		runner.RegisterFixtures(pcs.PodDisruptionBudget)
+		runner.RegisterFixturesWithoutManagedFields(pcs.Deployment)
+
+		err = runner.Reconcile(controller, p)
+		require.Error(t, err)
+		controllertest.AssertRetry(t, err)
+
+		d, err := runner.CoreClient.AppsV1.GetDeployment(context.Background(), pcs.Deployment.Namespace, pcs.Deployment.Name, metav1.GetOptions{})
+		require.NoError(t, err)
+		for _, v := range d.ManagedFields {
+			assert.NotEqual(t, beforeFirstApplyManager, v.Manager)
+		}
+		livenessProbe := d.Spec.Template.Spec.Containers[0].LivenessProbe
+		assert.Nil(t, livenessProbe.GRPC)
+		assert.NotNil(t, livenessProbe.TCPSocket)
+	})
+
 	t.Run("Record operator version when the proxy is running and ready", func(t *testing.T) {
 		t.Parallel()
 

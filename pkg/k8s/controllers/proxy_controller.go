@@ -653,7 +653,13 @@ func (c *ProxyController) reconcileFundamentalResources(ctx context.Context, lp 
 func (c *ProxyController) reconcileEtcdCluster(ctx context.Context, lp *HeimdallrProxy) error {
 	newC, newPM := lp.EtcdCluster()
 
-	cluster, err := c.clientset.EtcdV1alpha2.ApplyEtcdCluster(ctx, newC, applyOptions)
+	cluster, err := applyObject(
+		ctx,
+		newC,
+		c.clientset.EtcdV1alpha2.GetEtcdCluster,
+		c.clientset.EtcdV1alpha2.UpdateEtcdCluster,
+		c.clientset.EtcdV1alpha2.ApplyEtcdCluster,
+	)
 	if err != nil {
 		return xerrors.WithStack(err)
 	}
@@ -662,7 +668,13 @@ func (c *ProxyController) reconcileEtcdCluster(ctx context.Context, lp *Heimdall
 	}
 
 	if c.enablePrometheusOperator && lp.Spec.Monitor.PrometheusMonitoring && newPM != nil {
-		if _, err := c.thirdPartyClientSet.CoreV1.ApplyPodMonitor(ctx, newPM, applyOptions); err != nil {
+		if _, err := applyObject(
+			ctx,
+			newPM,
+			c.thirdPartyClientSet.CoreV1.GetPodMonitor,
+			c.thirdPartyClientSet.CoreV1.UpdatePodMonitor,
+			c.thirdPartyClientSet.CoreV1.ApplyPodMonitor,
+		); err != nil {
 			return xerrors.WithStack(err)
 		}
 	}
@@ -958,7 +970,7 @@ func (c *ProxyController) reconcileProcess(ctx context.Context, lp *HeimdallrPro
 
 func (c *ProxyController) applyDeployment(ctx context.Context, lp *HeimdallrProxy, deployment *appsv1.Deployment) error {
 	lp.ControlObject(deployment)
-	d, err := c.client.AppsV1.ApplyDeployment(ctx, deployment, applyOptions)
+	d, err := applyObject(ctx, deployment, c.client.AppsV1.GetDeployment, c.client.AppsV1.UpdateDeployment, c.client.AppsV1.ApplyDeployment)
 	if err != nil {
 		return xerrors.WithStack(err)
 	}
@@ -969,7 +981,13 @@ func (c *ProxyController) applyDeployment(ctx context.Context, lp *HeimdallrProx
 
 func (c *ProxyController) applyPodDisruptionBudget(ctx context.Context, lp *HeimdallrProxy, pdb *policyv1.PodDisruptionBudget) error {
 	lp.ControlObject(pdb)
-	if _, err := c.client.PolicyV1.ApplyPodDisruptionBudget(ctx, pdb, applyOptions); err != nil {
+	if _, err := applyObject(
+		ctx,
+		pdb,
+		c.client.PolicyV1.GetPodDisruptionBudget,
+		c.client.PolicyV1.UpdatePodDisruptionBudget,
+		c.client.PolicyV1.ApplyPodDisruptionBudget,
+	); err != nil {
 		return xerrors.WithStack(err)
 	}
 	return nil
@@ -977,7 +995,7 @@ func (c *ProxyController) applyPodDisruptionBudget(ctx context.Context, lp *Heim
 
 func (c *ProxyController) applyService(ctx context.Context, lp *HeimdallrProxy, svc *corev1.Service) error {
 	lp.ControlObject(svc)
-	if _, err := c.client.CoreV1.ApplyService(ctx, svc, applyOptions); err != nil {
+	if _, err := applyObject(ctx, svc, c.client.CoreV1.GetService, c.client.CoreV1.UpdateService, c.client.CoreV1.ApplyService); err != nil {
 		return xerrors.WithStack(err)
 	}
 	return nil
@@ -985,7 +1003,13 @@ func (c *ProxyController) applyService(ctx context.Context, lp *HeimdallrProxy, 
 
 func (c *ProxyController) applyConfigMap(ctx context.Context, lp *HeimdallrProxy, configMap *corev1.ConfigMap) error {
 	lp.ControlObject(configMap)
-	if _, err := c.client.CoreV1.ApplyConfigMap(ctx, configMap, applyOptions); err != nil {
+	if _, err := applyObject(
+		ctx,
+		configMap,
+		c.client.CoreV1.GetConfigMap,
+		c.client.CoreV1.UpdateConfigMap,
+		c.client.CoreV1.ApplyConfigMap,
+	); err != nil {
 		return xerrors.WithStack(err)
 	}
 	return nil
@@ -995,7 +1019,13 @@ func (c *ProxyController) applyCertificate(ctx context.Context, lp *HeimdallrPro
 	switch certificate := obj.(type) {
 	case *certmanagerv1.Certificate:
 		lp.ControlObject(certificate)
-		if _, err := c.thirdPartyClientSet.CertManagerV1.ApplyCertificate(ctx, certificate, applyOptions); err != nil {
+		if _, err := applyObject(
+			ctx,
+			certificate,
+			c.thirdPartyClientSet.CertManagerV1.GetCertificate,
+			c.thirdPartyClientSet.CertManagerV1.UpdateCertificate,
+			c.thirdPartyClientSet.CertManagerV1.ApplyCertificate,
+		); err != nil {
 			return xerrors.WithStack(err)
 		}
 	}
@@ -1005,7 +1035,13 @@ func (c *ProxyController) applyCertificate(ctx context.Context, lp *HeimdallrPro
 
 func (c *ProxyController) applyServiceMonitor(ctx context.Context, lp *HeimdallrProxy, serviceMonitor *monitoringv1.ServiceMonitor) error {
 	lp.ControlObject(serviceMonitor)
-	if _, err := c.thirdPartyClientSet.CoreV1.ApplyServiceMonitor(ctx, serviceMonitor, applyOptions); err != nil {
+	if _, err := applyObject(
+		ctx,
+		serviceMonitor,
+		c.thirdPartyClientSet.CoreV1.GetServiceMonitor,
+		c.thirdPartyClientSet.CoreV1.UpdateServiceMonitor,
+		c.thirdPartyClientSet.CoreV1.ApplyServiceMonitor,
+	); err != nil {
 		return xerrors.WithStack(err)
 	}
 	return nil
