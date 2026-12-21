@@ -10,11 +10,11 @@ PLATFORMS = [
 
 RELEASE_MESSAGE = """We have been published container images in ghcr.io.
 
-* proxy: `ghcr.io/{proxy_repository}:{version}`
-* rpcserver: `ghcr.io/{rpcserver_repository}:{version}`
-* dashboard: `ghcr.io/{dashboard_repository}:{version}`
-* CLI: `ghcr.io/{ctl_repository}:{version}`
-* operator: `ghcr.io/{operator_repository}:{version}`
+* proxy: `{proxy_repository}:{version}`
+* rpcserver: `{rpcserver_repository}:{version}`
+* dashboard: `{dashboard_repository}:{version}`
+* CLI: `{ctl_repository}:{version}`
+* operator: `{operator_repository}:{version}`
 """
 
 ASSET_FILES = [
