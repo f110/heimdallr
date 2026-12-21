@@ -131,6 +131,7 @@ type IdentityProviderSpec struct {
 	ClientId        string         `json:"clientId,omitempty"`
 	ClientSecretRef SecretSelector `json:"clientSecretRef,omitempty"`
 	RedirectUrl     string         `json:"redirectUrl,omitempty"`
+	Issuer          string         `json:"issuer,omitempty"`
 }
 
 type SessionSpec struct {
