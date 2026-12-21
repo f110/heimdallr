@@ -2441,6 +2441,8 @@ spec:
                     required:
                     - name
                     type: object
+                  issuer:
+                    type: string
                   provider:
                     type: string
                   redirectUrl:
