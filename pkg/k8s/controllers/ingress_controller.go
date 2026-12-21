@@ -188,7 +188,7 @@ func (ic *IngressController) Reconcile(ctx context.Context, obj interface{}) err
 	}
 
 	for _, b := range backends {
-		if _, err := ic.proxyClient.ApplyBackend(ctx, b, applyOptions); err != nil {
+		if _, err := applyObject(ctx, b, ic.proxyClient.GetBackend, ic.proxyClient.UpdateBackend, ic.proxyClient.ApplyBackend); err != nil {
 			return xerrors.WithStack(err)
 		}
 	}
