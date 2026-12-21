@@ -151,13 +151,27 @@ func (r *TestRunner) Finalize(c controllerbase.ControllerBase, target runtime.Ob
 	return c.Finalize(ctx, target.DeepCopyObject())
 }
 
+// RegisterFixtures registers the objects as if they were created by Server-Side Apply.
 func (r *TestRunner) RegisterFixtures(objs ...runtime.Object) {
+	r.registerFixtures(objs, true)
+}
+
+// RegisterFixturesWithoutManagedFields registers the objects which have no managed fields.
+// These objects are the same as the objects created before the operator uses Server-Side Apply.
+func (r *TestRunner) RegisterFixturesWithoutManagedFields(objs ...runtime.Object) {
+	r.registerFixtures(objs, false)
+}
+
+func (r *TestRunner) registerFixtures(objs []runtime.Object, managedFields bool) {
 	for _, v := range objs {
 		if v == nil {
 			continue
 		}
 
 		copied := v.DeepCopyObject()
+		if managedFields {
+			setManagedFields(copied)
+		}
 		switch obj := copied.(type) {
 		case *proxyv1alpha2.Proxy:
 			r.registerProxyFixture(obj)
@@ -554,4 +568,32 @@ func excludeServerSetFields(v runtime.Object) runtime.Object {
 	m.GetObjectMeta().CreationTimestamp = nil
 	m.GetObjectMeta().ManagedFields = nil
 	return obj
+}
+
+func setManagedFields(obj runtime.Object) {
+	m, ok := obj.(metav1.Object)
+	if !ok {
+		return
+	}
+	meta := m.GetObjectMeta()
+	if len(meta.ManagedFields) > 0 {
+		return
+	}
+
+	for _, s := range []*runtime.Scheme{client.Scheme, k8sclient.Scheme, thirdpartyclient.Scheme} {
+		gvks, _, err := s.ObjectKinds(obj)
+		if err != nil {
+			continue
+		}
+		meta.ManagedFields = []metav1.ManagedFieldsEntry{
+			{
+				Manager:    "controllertest",
+				Operation:  metav1.ManagedFieldsOperationTypeApply,
+				APIVersion: gvks[0].GroupVersion().String(),
+				FieldsType: "FieldsV1",
+				FieldsV1:   &metav1.FieldsV1{Raw: []byte("{}")},
+			},
+		}
+		return
+	}
 }

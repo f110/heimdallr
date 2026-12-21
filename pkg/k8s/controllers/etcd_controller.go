@@ -986,7 +986,13 @@ func (ec *EtcdController) setupDefragmentJob(ctx context.Context, cluster *EtcdC
 		return nil
 	}
 
-	if _, err := ec.coreClient.BatchV1.ApplyCronJob(ctx, cluster.DefragmentCronJob(), applyOptions); err != nil {
+	if _, err := applyObject(
+		ctx,
+		cluster.DefragmentCronJob(),
+		ec.coreClient.BatchV1.GetCronJob,
+		ec.coreClient.BatchV1.UpdateCronJob,
+		ec.coreClient.BatchV1.ApplyCronJob,
+	); err != nil {
 		return xerrors.WithStack(err)
 	}
 	return nil
@@ -1017,7 +1023,13 @@ func (ec *EtcdController) ensureServiceAccount(ctx context.Context, cluster *Etc
 }
 
 func (ec *EtcdController) ensureDiscoveryService(ctx context.Context, cluster *EtcdCluster) error {
-	if _, err := ec.coreClient.CoreV1.ApplyService(ctx, cluster.DiscoveryService(), applyOptions); err != nil {
+	if _, err := applyObject(
+		ctx,
+		cluster.DiscoveryService(),
+		ec.coreClient.CoreV1.GetService,
+		ec.coreClient.CoreV1.UpdateService,
+		ec.coreClient.CoreV1.ApplyService,
+	); err != nil {
 		return xerrors.WithStack(err)
 	}
 	return nil
