@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +20,7 @@ import (
 	"go.f110.dev/kubeproto/go/k8sclient"
 	"gopkg.in/yaml.v2"
 	"k8s.io/apimachinery/pkg/labels"
+	core "k8s.io/client-go/testing"
 )
 
 func TestProxyController(t *testing.T) {
@@ -372,6 +374,54 @@ func TestProxyController(t *testing.T) {
 			assert.Equal(t, updatedB.Status.DeployedBy[0].Name, p.Name)
 			assert.Equal(t, updatedB.Status.DeployedBy[0].Namespace, p.Namespace)
 			assert.Equal(t, updatedB.Status.DeployedBy[0].Url, fmt.Sprintf("https://%s.%s.%s", backend.Name, backend.Spec.Layer, p.Spec.Domain))
+		}
+	})
+
+	t.Run("Apply the config before the deployment", func(t *testing.T) {
+		t.Parallel()
+
+		runner, controller := newProxyController(t)
+
+		p, clientSecret, backends, roles, rpcPermissions, roleBindings, services := newProxy("test")
+		registerFixtures(runner, clientSecret, backends, roles, rpcPermissions, roleBindings, services)
+
+		hp := newHeimdallrProxy(controller.serviceLister, p, backends, roles, roleBindings, rpcPermissions)
+		ec, _ := hp.EtcdCluster()
+		ec = etcd.Factory(ec, etcd.Ready)
+		runner.RegisterFixtures(hp.PrepareCompleted(ec)...)
+		hp.Datastore = ec
+		runner.RegisterFixtures(ec)
+		for _, v := range hp.Secrets() {
+			s, err := v.Create()
+			require.NoError(t, err)
+			runner.RegisterFixtures(s)
+		}
+		err := hp.Init(controller.secretLister)
+		require.NoError(t, err)
+		pcs, err := hp.IdealRPCServer()
+		require.NoError(t, err)
+		pcs.Deployment.Status.ReadyReplicas = pcs.Deployment.Spec.Replicas
+		registerFixtureFromProcess(runner, pcs)
+
+		err = runner.Reconcile(controller, p)
+		require.NoError(t, err)
+
+		var applied []string
+		for _, v := range runner.CoreClient.Actions() {
+			if a, ok := v.(core.PatchAction); ok {
+				applied = append(applied, fmt.Sprintf("%s/%s", a.GetResource().Resource, a.GetName()))
+			}
+		}
+		for deployment, configMaps := range map[string][]string{
+			"test-rpcserver": {hp.ConfigNameForRPCServer(), hp.ReverseProxyConfigName()},
+			"test":           {hp.ConfigNameForMain(), hp.ReverseProxyConfigName()},
+			"test-dashboard": {hp.ConfigNameForDashboard()},
+		} {
+			deploymentIndex := slices.Index(applied, "deployments/"+deployment)
+			require.NotEqual(t, -1, deploymentIndex, deployment)
+			for _, v := range configMaps {
+				assert.Contains(t, applied[:deploymentIndex], "configmaps/"+v, deployment)
+			}
 		}
 	})
 
