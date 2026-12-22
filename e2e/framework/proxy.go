@@ -777,6 +777,7 @@ func (p *Proxy) stop() error {
 	return nil
 }
 
+// waitForStart waits until the process is listening on all ports that are assigned by the framework.
 func (p *Proxy) waitForStart() error {
 	t := time.NewTicker(1 * time.Second)
 	defer t.Stop()
@@ -785,12 +786,10 @@ func (p *Proxy) waitForStart() error {
 	for {
 		select {
 		case <-t.C:
-			conn, err := net.Dial("tcp", fmt.Sprintf(":%d", p.proxyPort))
-			if err != nil {
+			if !isListening(p.proxyPort, p.httpPort, p.internalPort, p.rpcPort, p.dashboardPort) {
 				continue
 			}
 
-			conn.Close()
 			return nil
 		case <-timeout:
 			if p.running {
@@ -960,4 +959,16 @@ func (p *Proxy) buildConfig() error {
 	}
 
 	return nil
+}
+
+func isListening(ports ...int) bool {
+	for _, port := range ports {
+		conn, err := net.Dial("tcp", fmt.Sprintf(":%d", port))
+		if err != nil {
+			return false
+		}
+		conn.Close()
+	}
+
+	return true
 }
