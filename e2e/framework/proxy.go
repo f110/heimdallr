@@ -200,6 +200,7 @@ type Proxy struct {
 	running            bool
 	dir                string
 	proxyPort          int
+	httpPort           int
 	internalPort       int
 	rpcPort            int
 	dashboardPort      int
@@ -307,6 +308,10 @@ func NewProxy(t *testing.T, conds ...ProxyCond) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	httpPort, err := netutil.FindUnusedPort()
+	if err != nil {
+		return nil, err
+	}
 	internalPort, err := netutil.FindUnusedPort()
 	if err != nil {
 		return nil, err
@@ -351,6 +356,7 @@ func NewProxy(t *testing.T, conds ...ProxyCond) (*Proxy, error) {
 		ca:               "local",
 		caPrivateKey:     caPrivateKey,
 		proxyPort:        proxyPort,
+		httpPort:         httpPort,
 		internalPort:     internalPort,
 		rpcPort:          rpcPort,
 		dashboardPort:    dashboardPort,
@@ -876,6 +882,7 @@ func (p *Proxy) buildConfig() error {
 			HTTP: &configv2.AuthProxyHTTP{
 				ServerName:      fmt.Sprintf("e2e.f110.dev:%d", p.proxyPort),
 				Bind:            fmt.Sprintf(":%d", p.proxyPort),
+				BindHttp:        fmt.Sprintf(":%d", p.httpPort),
 				BindInternalApi: fmt.Sprintf(":%d", p.internalPort),
 				Certificate: &configv2.Certificate{
 					CertFile: "./tls.crt",
