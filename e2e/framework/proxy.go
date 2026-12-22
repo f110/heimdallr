@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -146,9 +147,30 @@ func (c *Connector) Start(ctx context.Context, client *rpcclient.ClientWithUserT
 		return xerrors.WithStack(err)
 	}
 	c.running = true
-	time.Sleep(1 * time.Second)
 
-	return nil
+	return c.waitForConnect(ctx, client)
+}
+
+// waitForConnect waits until the proxy accepts the connection from the connector.
+func (c *Connector) waitForConnect(ctx context.Context, client *rpcclient.ClientWithUserToken) error {
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case <-t.C:
+			agents, err := client.ListConnectedAgent(ctx)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(agents, func(a *rpc.Agent) bool { return a.Name == c.name }) {
+				return nil
+			}
+		case <-timeout:
+			return xerrors.New("waiting for connecting the connector is timed out")
+		}
+	}
 }
 
 func (c *Connector) Stop() error {
