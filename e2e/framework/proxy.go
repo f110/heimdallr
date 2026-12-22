@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -146,9 +147,30 @@ func (c *Connector) Start(ctx context.Context, client *rpcclient.ClientWithUserT
 		return xerrors.WithStack(err)
 	}
 	c.running = true
-	time.Sleep(1 * time.Second)
 
-	return nil
+	return c.waitForConnect(ctx, client)
+}
+
+// waitForConnect waits until the proxy accepts the connection from the connector.
+func (c *Connector) waitForConnect(ctx context.Context, client *rpcclient.ClientWithUserToken) error {
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case <-t.C:
+			agents, err := client.ListConnectedAgent(ctx)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(agents, func(a *rpc.Agent) bool { return a.Name == c.name }) {
+				return nil
+			}
+		case <-timeout:
+			return xerrors.New("waiting for connecting the connector is timed out")
+		}
+	}
 }
 
 func (c *Connector) Stop() error {
@@ -200,6 +222,7 @@ type Proxy struct {
 	running            bool
 	dir                string
 	proxyPort          int
+	httpPort           int
 	internalPort       int
 	rpcPort            int
 	dashboardPort      int
@@ -307,6 +330,10 @@ func NewProxy(t *testing.T, conds ...ProxyCond) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	httpPort, err := netutil.FindUnusedPort()
+	if err != nil {
+		return nil, err
+	}
 	internalPort, err := netutil.FindUnusedPort()
 	if err != nil {
 		return nil, err
@@ -351,6 +378,7 @@ func NewProxy(t *testing.T, conds ...ProxyCond) (*Proxy, error) {
 		ca:               "local",
 		caPrivateKey:     caPrivateKey,
 		proxyPort:        proxyPort,
+		httpPort:         httpPort,
 		internalPort:     internalPort,
 		rpcPort:          rpcPort,
 		dashboardPort:    dashboardPort,
@@ -771,6 +799,7 @@ func (p *Proxy) stop() error {
 	return nil
 }
 
+// waitForStart waits until the process is listening on all ports that are assigned by the framework.
 func (p *Proxy) waitForStart() error {
 	t := time.NewTicker(1 * time.Second)
 	defer t.Stop()
@@ -779,12 +808,10 @@ func (p *Proxy) waitForStart() error {
 	for {
 		select {
 		case <-t.C:
-			conn, err := net.Dial("tcp", fmt.Sprintf(":%d", p.proxyPort))
-			if err != nil {
+			if !isListening(p.proxyPort, p.httpPort, p.internalPort, p.rpcPort, p.dashboardPort) {
 				continue
 			}
 
-			conn.Close()
 			return nil
 		case <-timeout:
 			if p.running {
@@ -876,6 +903,7 @@ func (p *Proxy) buildConfig() error {
 			HTTP: &configv2.AuthProxyHTTP{
 				ServerName:      fmt.Sprintf("e2e.f110.dev:%d", p.proxyPort),
 				Bind:            fmt.Sprintf(":%d", p.proxyPort),
+				BindHttp:        fmt.Sprintf(":%d", p.httpPort),
 				BindInternalApi: fmt.Sprintf(":%d", p.internalPort),
 				Certificate: &configv2.Certificate{
 					CertFile: "./tls.crt",
@@ -953,4 +981,16 @@ func (p *Proxy) buildConfig() error {
 	}
 
 	return nil
+}
+
+func isListening(ports ...int) bool {
+	for _, port := range ports {
+		conn, err := net.Dial("tcp", fmt.Sprintf(":%d", port))
+		if err != nil {
+			return false
+		}
+		conn.Close()
+	}
+
+	return true
 }
