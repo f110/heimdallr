@@ -914,7 +914,19 @@ func (c *ProxyController) isReadyDeployment(d *appsv1.Deployment) bool {
 	return true
 }
 
+// reconcileProcess applies the objects of the process.
+// ConfigMaps have to be applied before Deployment because the process reads the config file only at startup.
 func (c *ProxyController) reconcileProcess(ctx context.Context, lp *HeimdallrProxy, p *process) error {
+	for _, v := range p.ConfigMaps {
+		if v == nil {
+			continue
+		}
+
+		if err := c.applyConfigMap(ctx, lp, v); err != nil {
+			return err
+		}
+	}
+
 	if p.Deployment != nil {
 		if err := c.applyDeployment(ctx, lp, p.Deployment); err != nil {
 			return err
@@ -933,16 +945,6 @@ func (c *ProxyController) reconcileProcess(ctx context.Context, lp *HeimdallrPro
 		}
 
 		if err := c.applyService(ctx, lp, svc); err != nil {
-			return err
-		}
-	}
-
-	for _, v := range p.ConfigMaps {
-		if v == nil {
-			continue
-		}
-
-		if err := c.applyConfigMap(ctx, lp, v); err != nil {
 			return err
 		}
 	}
