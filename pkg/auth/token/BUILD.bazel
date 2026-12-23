@@ -16,7 +16,10 @@ go_library(
 
 go_test(
     name = "token_test",
-    srcs = ["token_client_test.go"],
+    srcs = [
+        "openbrowser_darwin_test.go",
+        "token_client_test.go",
+    ],
     embed = [":token"],
     deps = [
         "@com_github_stretchr_testify//assert",
