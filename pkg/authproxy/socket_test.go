@@ -70,6 +70,15 @@ func (d *dummyTLSConn) ConnectionState() tls.ConnectionState {
 	return d.state
 }
 
+type pipeTLSConn struct {
+	net.Conn
+	state tls.ConnectionState
+}
+
+func (c *pipeTLSConn) ConnectionState() tls.ConnectionState {
+	return c.state
+}
+
 func parseResponseMessage(t *testing.T, buf []byte) MessageError {
 	require.Greater(t, len(buf), 5, "response message is short")
 	require.Equal(t, buf[0], TypeMessage, "response message type is not TypeMessage")
@@ -225,6 +234,57 @@ func TestSocketProxy_Accept(t *testing.T) {
 		}
 
 		require.NotNil(t, backendConn, "did not connect to backend")
+	})
+}
+
+func TestSocketProxy_Shutdown(t *testing.T) {
+	ca, caPrivateKey, err := cert.CreateCertificateAuthority("test", "", "", "jp", "ecdsa")
+	require.NoError(t, err)
+	caPool := x509.NewCertPool()
+	caPool.AddCert(ca)
+	clientCert, _, err := cert.GenerateMutualTLSCertificate(ca, caPrivateKey, []string{"test"}, nil)
+	require.NoError(t, err)
+
+	accept := func(socketProxy *SocketProxy) <-chan struct{} {
+		serverConn, clientConn := net.Pipe()
+		t.Cleanup(func() { clientConn.Close() })
+		go io.Copy(io.Discard, clientConn)
+
+		done := make(chan struct{})
+		go func() {
+			socketProxy.Accept(nil, &pipeTLSConn{Conn: serverConn, state: tls.ConnectionState{PeerCertificates: []*x509.Certificate{clientCert}}}, nil)
+			close(done)
+		}()
+		return done
+	}
+
+	t.Run("Accepted before Shutdown", func(t *testing.T) {
+		socketProxy := NewSocketProxy(&configv2.Config{CertificateAuthority: &configv2.CertificateAuthority{CertPool: caPool}}, nil)
+		done := accept(socketProxy)
+		require.Eventually(t, func() bool {
+			socketProxy.mu.Lock()
+			defer socketProxy.mu.Unlock()
+			return len(socketProxy.conns) == 1
+		}, 5*time.Second, 10*time.Millisecond)
+
+		socketProxy.Shutdown()
+
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "The stream is not closed")
+		}
+	})
+
+	t.Run("Accepted after Shutdown", func(t *testing.T) {
+		socketProxy := NewSocketProxy(&configv2.Config{CertificateAuthority: &configv2.CertificateAuthority{CertPool: caPool}}, nil)
+		socketProxy.Shutdown()
+
+		select {
+		case <-accept(socketProxy):
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "The stream is not closed")
+		}
 	})
 }
 
