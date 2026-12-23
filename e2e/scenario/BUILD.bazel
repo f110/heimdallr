@@ -22,6 +22,7 @@ go_test(
         "@vault_latest//:bin",
     ],
     flaky = True,
+    tags = ["exclusive"],
     visibility = ["//visibility:public"],
     deps = [
         "//e2e/framework",
