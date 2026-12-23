@@ -159,8 +159,22 @@ func (s *Server) Start() error {
 	return s.server.Serve(listener)
 }
 
-func (s *Server) Shutdown(_ context.Context) error {
+// Shutdown stops the server gracefully.
+// If ctx is done before all RPCs are finished, Shutdown closes the remaining connections and returns the error of ctx.
+func (s *Server) Shutdown(ctx context.Context) error {
 	logger.Log.Info("Shutdown RPC server")
-	s.server.GracefulStop()
-	return nil
+
+	done := make(chan struct{})
+	go func() {
+		s.server.GracefulStop()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		s.server.Stop()
+		return xerrors.WithStack(ctx.Err())
+	}
 }
