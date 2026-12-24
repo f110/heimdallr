@@ -133,6 +133,31 @@ func (s *testServer) dial(t *testing.T, name string) net.Conn {
 	return conn
 }
 
+// dialThroughRelay dials the backend as the other proxy which the connector doesn't connect to.
+func (s *testServer) dialThroughRelay(t *testing.T, name string) net.Conn {
+	upstream, ok := s.getUpstreamConn(name)
+	require.True(t, ok)
+	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{s.serverCert.Raw}, PrivateKey: s.serverPrivateKey}},
+	})
+	require.NoError(t, err)
+	r := &Relay{Addr: l.Addr().(*net.TCPAddr), name: name, server: s.Server, conn: upstream, listener: l, accepted: make(map[string]net.Conn)}
+	go r.Serve()
+	t.Cleanup(r.Close)
+
+	caPool := x509.NewCertPool()
+	caPool.AddCert(s.ca)
+	relayConn, err := tls.Dial("tcp", l.Addr().String(), &tls.Config{ServerName: "test.example.com", RootCAs: caPool})
+	require.NoError(t, err)
+	t.Cleanup(func() { relayConn.Close() })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := NewConnThroughRelay(ctx, relayConn)
+	require.NoError(t, err)
+	return conn
+}
+
 // startBackend starts the server which adds the prefix to the received line and sends it back.
 func startBackend(t *testing.T, prefix string) string {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -154,6 +179,33 @@ func startBackend(t *testing.T, prefix string) string {
 		}
 	}()
 	return l.Addr().String()
+}
+
+// startBannerBackend starts the server which sends the banner as soon as it accepts the connection.
+func startBannerBackend(t *testing.T, banner string) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { conn.Close() })
+			io.WriteString(conn, banner)
+		}
+	}()
+	return l.Addr().String()
+}
+
+func readLine(t *testing.T, conn net.Conn) string {
+	read := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		read <- line
+	}()
+	return requireClosed(t, read, "No data from the backend")
 }
 
 func requireClosed[T any](t *testing.T, ch <-chan T, msg string) T {
@@ -199,7 +251,7 @@ func TestServer_DialUpstream_RespondedBeforeWaiting(t *testing.T) {
 
 	t.Run("DialUpstreamForRelay", func(t *testing.T) {
 		_, w := io.Pipe()
-		_, _, err := s.DialUpstreamForRelay(t.Context(), "test", w, 1)
+		err := s.DialUpstreamForRelay(t.Context(), "test", w, 1)
 		require.NoError(t, err)
 	})
 }
@@ -218,6 +270,50 @@ func TestServer_DialUpstream_Reconnected(t *testing.T) {
 	_, ok = s.getUpstreamConn("test")
 	require.True(t, ok, "The new connection is not registered")
 	s.dial(t, "test")
+}
+
+func TestServer_DialUpstream_BackendSendsFirst(t *testing.T) {
+	const banner = "banner\n"
+
+	s := newTestServer(t)
+	s.writeDelay = 100 * time.Millisecond
+	backend := startBannerBackend(t, banner)
+	s.connect(t, "test", backend)
+	s.waitForRelay(t, "test", "")
+
+	t.Run("Direct", func(t *testing.T) {
+		conn := s.dial(t, "test")
+		assert.Equal(t, banner, readLine(t, conn))
+		assert.Equal(t, backend, conn.RemoteAddr().String())
+	})
+
+	t.Run("Through relay", func(t *testing.T) {
+		conn := s.dialThroughRelay(t, "test")
+		assert.Equal(t, banner, readLine(t, conn))
+		assert.Equal(t, backend, conn.RemoteAddr().String())
+	})
+}
+
+func TestServer_DialUpstream_Canceled(t *testing.T) {
+	s := newTestServer(t)
+	s.writeDelay = 100 * time.Millisecond
+	s.connect(t, "test", startBannerBackend(t, "banner\n"))
+	s.waitForRelay(t, "test", "")
+
+	// The response is received while writing the request, so either the response or the cancellation is chosen randomly.
+	for range 10 {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		conn, err := s.DialUpstream(ctx, "test")
+		if err == nil {
+			conn.Close()
+		}
+	}
+	s.mu.Lock()
+	assert.Empty(t, s.dials)
+	s.mu.Unlock()
+
+	assert.Equal(t, "banner\n", readLine(t, s.dial(t, "test")))
 }
 
 func TestServer_Shutdown(t *testing.T) {

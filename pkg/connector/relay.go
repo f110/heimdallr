@@ -155,23 +155,9 @@ func (r *Relay) acceptConn(childConn net.Conn) {
 		switch header[0] {
 		case OpcodeDial:
 			dialId := binary.BigEndian.Uint32(buf[:4])
-			streamId, addr, err := r.server.DialUpstreamForRelay(ctx, r.name, childConn, dialId)
-			if err != nil {
+			if err := r.server.DialUpstreamForRelay(ctx, r.name, childConn, dialId); err != nil {
 				return
 			}
-			b := make([]byte, 9+len(addr.IP)+4)
-			binary.BigEndian.PutUint32(b[:4], dialId)
-			binary.BigEndian.PutUint32(b[4:8], streamId)
-			buf[8] = AddrTypeV4
-			if len(addr.IP) == net.IPv6len {
-				buf[8] = AddrTypeV6
-			}
-			copy(buf[9:9+len(addr.IP)], addr.IP)
-			binary.BigEndian.PutUint32(buf[9+len(addr.IP):9+len(addr.IP)+4], uint32(addr.Port))
-			logger.Log.Debug("dial success", slog.Int("Dial id", int(int32(dialId))), slog.Int("stream id", int(streamId)))
-			f := NewFrame()
-			f.Write(b)
-			f.EncodeTo(OpcodeDialSuccess, childConn)
 		case OpcodeHeartbeat:
 			childConn.SetWriteDeadline(time.Now().Add(heartbeatDuration * 2))
 			childConn.Write(header)
