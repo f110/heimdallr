@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "dashboard",
@@ -17,5 +17,19 @@ go_library(
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials",
         "@org_golang_google_grpc//keepalive",
+    ],
+)
+
+go_test(
+    name = "dashboard_test",
+    srcs = ["dashboard_test.go"],
+    embed = [":dashboard"],
+    deps = [
+        "//pkg/config/configv2",
+        "//pkg/fsm",
+        "//pkg/logger",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
     ],
 )
