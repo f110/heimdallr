@@ -1,0 +1,10 @@
+load("//build/rules:release.bzl", "prepare_release_assets")
+
+prepare_release_assets(
+    name = "release_assets",
+    srcs = ["//operator/deploy/e2e:all-in-one"],
+    ca_cert = "//operator:webhook_ca.crt",
+    ca_key = "//operator:webhook_ca.key",
+    visibility = ["//operator/e2e:__subpackages__"],
+    webhook_cert_assets = ["//operator/deploy/e2e:all-in-one"],
+)
