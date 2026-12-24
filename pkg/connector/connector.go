@@ -291,6 +291,13 @@ type dialSuccess struct {
 	remoteAddr *net.TCPAddr
 }
 
+// pendingDial is the dial which is waiting for OpcodeDialSuccess.
+type pendingDial struct {
+	// ch is closed without the value if the connection is closed.
+	ch chan *dialSuccess
+	w  io.WriteCloser
+}
+
 type Server struct {
 	Config  *configv2.Config
 	Locator database.RelayLocator
@@ -299,7 +306,7 @@ type Server struct {
 
 	mu            sync.RWMutex
 	conns         map[string]*tls.Conn
-	dials         map[uint32]chan *dialSuccess
+	dials         map[uint32]*pendingDial
 	roundTrippers map[string]http.RoundTripper
 	// streams is the streams of each connection. The connector assigns the ID of the stream, so it is unique only in the connection.
 	// It is nil after Shutdown.
@@ -315,7 +322,7 @@ func NewServer(conf *configv2.Config, rpcConn *grpc.ClientConn, locator database
 		Pool:          NewConnectionManager(conf, locator),
 		client:        c,
 		conns:         make(map[string]*tls.Conn),
-		dials:         make(map[uint32]chan *dialSuccess),
+		dials:         make(map[uint32]*pendingDial),
 		roundTrippers: make(map[string]http.RoundTripper),
 		streams:       make(map[net.Conn]map[uint32]io.WriteCloser),
 	}
@@ -407,14 +414,23 @@ func (s *Server) Serve(conn net.Conn) error {
 			addr := &net.TCPAddr{IP: ipAddr, Port: int(port)}
 
 			s.mu.Lock()
-			ch := s.dials[dialId]
+			d, ok := s.dials[dialId]
 			delete(s.dials, dialId)
 			s.mu.Unlock()
-
-			select {
-			case ch <- &dialSuccess{streamId: streamId, remoteAddr: addr}:
-			default:
+			if !ok {
+				continue
 			}
+
+			// The stream has to be added before reading the next frame because it may be the packet of the stream.
+			if !s.addStream(conn, streamId, d.w) {
+				close(d.ch)
+				continue
+			}
+			if c, ok := d.w.(*tls.Conn); ok {
+				// The proxy which is connecting via the relay has to receive OpcodeDialSuccess before the packets.
+				c.Write(append(header, buf[:bodySize]...))
+			}
+			d.ch <- &dialSuccess{streamId: streamId, remoteAddr: addr}
 		case OpcodePacket:
 			if cap(buf) < int(bodySize) {
 				buf = make([]byte, bodySize)
@@ -454,34 +470,18 @@ func (s *Server) DialUpstream(ctx context.Context, name string) (net.Conn, error
 		return c, nil
 	}
 
-	id := make([]byte, 4)
 	i, err := rand.Int(rand.Reader, big.NewInt(math.MaxInt32))
 	if err != nil {
 		return nil, xerrors.WithStack(err)
 	}
-	binary.BigEndian.PutUint32(id, uint32(i.Int64()))
-
-	ch := make(chan *dialSuccess, 1)
-	s.mu.Lock()
-	s.dials[uint32(i.Int64())] = ch
-	s.mu.Unlock()
-
-	f := NewFrame()
-	f.Write(id)
-	f.EncodeTo(OpcodeDial, conn)
-
-	select {
-	case <-time.After(5 * time.Second):
-		return nil, xerrors.NewWithStack("connector: time out")
-	case <-ctx.Done():
-		return nil, xerrors.NewWithStack("connector: canceled")
-	case su := <-ch:
-		r, w := io.Pipe()
-		if !s.addStream(conn, su.streamId, w) {
-			return nil, xerrors.NewWithStack("connector: disconnected")
-		}
-		return NewConn(conn, su.streamId, r, su.remoteAddr), nil
+	r, w := io.Pipe()
+	su, err := s.dialStream(ctx, conn, uint32(i.Int64()), w)
+	if err != nil {
+		// The stream may be already added. Serve is blocked by writing to it unless the reader is closed.
+		r.Close()
+		return nil, err
 	}
+	return NewConn(conn, su.streamId, r, su.remoteAddr), nil
 }
 
 func (s *Server) dialUpstreamViaRelay(ctx context.Context, name string) (net.Conn, error) {
@@ -492,23 +492,40 @@ func (s *Server) dialUpstreamViaRelay(ctx context.Context, name string) (net.Con
 	return NewConnThroughRelay(ctx, conn)
 }
 
-func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.WriteCloser, dialId uint32) (uint32, *net.TCPAddr, error) {
+// DialUpstreamForRelay dials the backend for the other proxy. OpcodeDialSuccess and the packets are written to w by Serve.
+func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.WriteCloser, dialId uint32) error {
 	b, ok := s.Config.AccessProxy.GetBackend(name)
 	if !ok {
-		return 0, nil, xerrors.NewWithStack("connector: backend not found")
+		return xerrors.NewWithStack("connector: backend not found")
 	}
 	conn, ok := s.getUpstreamConn(b.Name)
 	if !ok {
-		return 0, nil, xerrors.NewWithStack("connector: backend not connected")
+		return xerrors.NewWithStack("connector: backend not connected")
 	}
 
+	su, err := s.dialStream(ctx, conn, dialId, w)
+	if err != nil {
+		return err
+	}
+	logger.Log.Debug("dial success", slog.Int("Dial id", int(int32(dialId))), slog.Int("stream id", int(su.streamId)))
+	return nil
+}
+
+// dialStream requests the connector to dial the backend. The data from the backend is written to w.
+// w may be used even if the error is returned, so the caller has to close it.
+func (s *Server) dialStream(ctx context.Context, conn net.Conn, dialId uint32, w io.WriteCloser) (*dialSuccess, error) {
 	id := make([]byte, 4)
 	binary.BigEndian.PutUint32(id, dialId)
 
 	ch := make(chan *dialSuccess, 1)
 	s.mu.Lock()
-	s.dials[dialId] = ch
+	s.dials[dialId] = &pendingDial{ch: ch, w: w}
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.dials, dialId)
+	}()
 
 	f := NewFrame()
 	f.Write(id)
@@ -516,14 +533,14 @@ func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.Wri
 
 	select {
 	case <-time.After(5 * time.Second):
-		return 0, nil, xerrors.NewWithStack("connector: time out")
+		return nil, xerrors.NewWithStack("connector: time out")
 	case <-ctx.Done():
-		return 0, nil, xerrors.NewWithStack("connector: canceled")
-	case su := <-ch:
-		if !s.addStream(conn, su.streamId, w) {
-			return 0, nil, xerrors.NewWithStack("connector: disconnected")
+		return nil, xerrors.NewWithStack("connector: canceled")
+	case su, ok := <-ch:
+		if !ok {
+			return nil, xerrors.NewWithStack("connector: disconnected")
 		}
-		return su.streamId, su.remoteAddr, nil
+		return su, nil
 	}
 }
 
