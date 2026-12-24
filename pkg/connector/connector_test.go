@@ -204,6 +204,69 @@ func TestServer_DialUpstream_RespondedBeforeWaiting(t *testing.T) {
 	})
 }
 
+func TestServer_Shutdown(t *testing.T) {
+	const notClosed = "The connection of the connector is not closed"
+
+	t.Run("Accepted before Shutdown", func(t *testing.T) {
+		s := newTestServer(t)
+		done := s.connect(t, "test", "")
+		s.waitForRelay(t, "test", "")
+
+		s.Shutdown()
+		requireClosed(t, done, notClosed)
+		assert.Empty(t, s.locator.ListAllConnectedAgents())
+	})
+
+	t.Run("Accepted after Shutdown", func(t *testing.T) {
+		s := newTestServer(t)
+		s.Shutdown()
+
+		requireClosed(t, s.connect(t, "test", ""), notClosed)
+	})
+
+	t.Run("Connected twice with the same name", func(t *testing.T) {
+		s := newTestServer(t)
+		first := s.connect(t, "test", "")
+		addr := s.waitForRelay(t, "test", "")
+		second := s.connect(t, "test", "")
+		s.waitForRelay(t, "test", addr)
+
+		s.Shutdown()
+		requireClosed(t, first, notClosed)
+		requireClosed(t, second, notClosed)
+	})
+
+	t.Run("Waiting for the response", func(t *testing.T) {
+		s := newTestServer(t)
+		done := s.connect(t, "test", startBackend(t, ""))
+		s.waitForRelay(t, "test", "")
+		conn := s.dial(t, "test")
+		readErr := make(chan error, 1)
+		go func() {
+			_, err := conn.Read(make([]byte, 1))
+			readErr <- err
+		}()
+
+		s.Shutdown()
+		requireClosed(t, done, notClosed)
+		assert.ErrorIs(t, requireClosed(t, readErr, "The stream is not closed"), io.ErrUnexpectedEOF)
+	})
+
+	t.Run("Nobody reads the response", func(t *testing.T) {
+		s := newTestServer(t)
+		done := s.connect(t, "test", startBackend(t, ""))
+		s.waitForRelay(t, "test", "")
+		conn := s.dial(t, "test")
+		_, err := conn.Write([]byte("hello\n"))
+		require.NoError(t, err)
+		_, err = io.ReadFull(conn, make([]byte, 1))
+		require.NoError(t, err)
+
+		s.Shutdown()
+		requireClosed(t, done, notClosed)
+	})
+}
+
 func TestRelay_Close(t *testing.T) {
 	s := newTestServer(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")

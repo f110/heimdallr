@@ -85,6 +85,7 @@ func New(conf *configv2.Config, cluster database.ClusterDatabase, authProxy *aut
 		},
 	}
 	s.RegisterOnShutdown(authProxy.Shutdown)
+	s.RegisterOnShutdown(c.Shutdown)
 
 	return &Server{
 		Config:          conf,

@@ -7,12 +7,15 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"go.f110.dev/heimdallr/pkg/authproxy"
 	"go.f110.dev/heimdallr/pkg/cert"
@@ -21,7 +24,17 @@ import (
 	"go.f110.dev/heimdallr/pkg/database/memory"
 	"go.f110.dev/heimdallr/pkg/logger"
 	"go.f110.dev/heimdallr/pkg/netutil"
+	"go.f110.dev/heimdallr/pkg/rpc"
 )
+
+type fakeCertificateAuthority struct {
+	rpc.UnimplementedCertificateAuthorityServer
+	certificate []byte
+}
+
+func (f *fakeCertificateAuthority) NewServerCert(_ context.Context, _ *rpc.RequestNewServerCert) (*rpc.ResponseNewServerCert, error) {
+	return &rpc.ResponseNewServerCert{Certificate: f.certificate}, nil
+}
 
 func TestServer_Shutdown(t *testing.T) {
 	err := logger.Init(&configv2.Logger{Level: "error"})
@@ -58,7 +71,21 @@ func TestServer_Shutdown(t *testing.T) {
 		CertificateAuthority: &configv2.CertificateAuthority{CertPool: caPool},
 		Logger:               &configv2.Logger{},
 	}
-	c := connector.NewServer(conf, nil, memory.NewRelayLocator())
+	err = conf.AccessProxy.Setup([]*configv2.Backend{{Name: "test", Socket: &configv2.SocketBackend{Upstream: "tcp://127.0.0.1", Agent: true}}})
+	require.NoError(t, err)
+
+	rpcListener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	rpcServer := grpc.NewServer()
+	rpc.RegisterCertificateAuthorityServer(rpcServer, &fakeCertificateAuthority{certificate: serverCert.Raw})
+	go rpcServer.Serve(rpcListener)
+	defer rpcServer.Stop()
+	rpcConn, err := grpc.NewClient(rpcListener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer rpcConn.Close()
+
+	relayLocator := memory.NewRelayLocator()
+	c := connector.NewServer(conf, rpcConn, relayLocator)
 	s := New(conf, memory.NewClusterDatabase(), authproxy.NewAuthProxy(conf, c, nil), c)
 	startErr := make(chan error, 1)
 	go func() {
@@ -76,11 +103,24 @@ func TestServer_Shutdown(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 
+	agent := connector.NewAgent(clientCert, clientPrivateKey, []*x509.Certificate{ca}, "")
+	err = agent.Connect(fmt.Sprintf("127.0.0.1:%d", port), "test.example.com")
+	require.NoError(t, err)
+	agentErr := make(chan error, 1)
+	go func() {
+		agentErr <- agent.Serve()
+	}()
+	require.Eventually(t, func() bool {
+		_, ok := relayLocator.Get("test")
+		return ok
+	}, 5*time.Second, 10*time.Millisecond)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err = s.Shutdown(ctx)
-	require.NoError(t, err, "Shutdown should close the connection of the socket proxy")
+	require.NoError(t, err, "Shutdown should close the connections of the socket proxy and the connector")
 	require.NoError(t, <-startErr)
+	assert.ErrorIs(t, <-agentErr, io.EOF)
 
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	buf, err := io.ReadAll(conn)

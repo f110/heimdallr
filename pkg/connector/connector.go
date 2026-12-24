@@ -302,6 +302,7 @@ type Server struct {
 	dials         map[uint32]chan *dialSuccess
 	roundTrippers map[string]http.RoundTripper
 	// streams is the streams of each connection. The connector assigns the ID of the stream, so it is unique only in the connection.
+	// It is nil after Shutdown.
 	streams map[net.Conn]map[uint32]io.WriteCloser
 }
 
@@ -333,7 +334,9 @@ func (s *Server) Accept(_ *http.Server, conn *tls.Conn, _ http.Handler) {
 	}
 	name := conn.ConnectionState().PeerCertificates[0].Subject.CommonName
 
-	s.setUpstreamConn(name, conn)
+	if !s.setUpstreamConn(name, conn) {
+		return
+	}
 	defer s.deleteUpstreamConn(name, conn)
 
 	stat.Value.NewAgent()
@@ -359,6 +362,18 @@ func (s *Server) Accept(_ *http.Server, conn *tls.Conn, _ http.Handler) {
 	if err != nil && err != io.EOF {
 		logger.Log.Info("Something occurred", slog.Any("error", err))
 	}
+}
+
+// Shutdown closes the connections of all connectors. The connection accepted after Shutdown is closed immediately.
+// Shutdown doesn't wait for the connections to be closed.
+func (s *Server) Shutdown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for conn, streams := range s.streams {
+		go closeConn(conn, streams)
+	}
+	s.streams = nil
 }
 
 func (s *Server) Serve(conn net.Conn) error {
@@ -563,20 +578,27 @@ func (s *Server) getUpstreamConn(name string) (*tls.Conn, bool) {
 	return conn, ok
 }
 
-func (s *Server) setUpstreamConn(name string, conn *tls.Conn) {
+// setUpstreamConn returns false if the server is already shut down.
+func (s *Server) setUpstreamConn(name string, conn *tls.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.streams == nil {
+		return false
+	}
 	s.conns[name] = conn
 	s.streams[conn] = make(map[uint32]io.WriteCloser)
+	return true
 }
 
 func (s *Server) deleteUpstreamConn(name string, conn *tls.Conn) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	streams := s.streams[conn]
 	delete(s.conns, name)
 	delete(s.streams, conn)
+	s.mu.Unlock()
+
+	closeConn(conn, streams)
 }
 
 // addStream returns false if the connection is already closed.
@@ -590,4 +612,17 @@ func (s *Server) addStream(conn net.Conn, streamId uint32, w io.WriteCloser) boo
 	}
 	streams[streamId] = w
 	return true
+}
+
+// closeConn closes the connection and the streams of it.
+// The reader of the stream gets io.ErrUnexpectedEOF because the stream is not finished by the backend.
+func closeConn(conn net.Conn, streams map[uint32]io.WriteCloser) {
+	conn.Close()
+	for _, w := range streams {
+		if p, ok := w.(*io.PipeWriter); ok {
+			p.CloseWithError(io.ErrUnexpectedEOF)
+			continue
+		}
+		w.Close()
+	}
 }
