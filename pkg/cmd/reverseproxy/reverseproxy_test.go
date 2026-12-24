@@ -3,6 +3,7 @@ package reverseproxy
 import (
 	"fmt"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,7 +80,7 @@ func TestMainProcess_StartServer(t *testing.T) {
 			}()
 			select {
 			case err := <-loopErr:
-				require.NoError(t, err)
+				require.ErrorIs(t, err, syscall.EADDRINUSE)
 			case <-time.After(10 * time.Second):
 				require.Fail(t, "The process should stop when the server fails to start")
 			}
