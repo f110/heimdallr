@@ -807,7 +807,8 @@ func (a *AuthorizationEngine) ReloadConfig() error {
 }
 
 func (a *AuthorizationEngine) Setup(roles []*Role, rpcPermissions []*RPCPermission) error {
-	roles = append(roles, SystemRole)
+	systemRole := *SystemRole
+	roles = append(roles, &systemRole)
 	rpcPermissions = append(rpcPermissions, SystemRPCPermission)
 
 	nameToRpcPermission := make(map[string]*RPCPermission)
