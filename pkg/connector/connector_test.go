@@ -204,6 +204,22 @@ func TestServer_DialUpstream_RespondedBeforeWaiting(t *testing.T) {
 	})
 }
 
+func TestServer_DialUpstream_Reconnected(t *testing.T) {
+	s := newTestServer(t)
+	first := s.connect(t, "test", startBackend(t, ""))
+	addr := s.waitForRelay(t, "test", "")
+	old, ok := s.getUpstreamConn("test")
+	require.True(t, ok)
+	s.connect(t, "test", startBackend(t, ""))
+	s.waitForRelay(t, "test", addr)
+
+	old.Close()
+	requireClosed(t, first, "The old connection is not closed")
+	_, ok = s.getUpstreamConn("test")
+	require.True(t, ok, "The new connection is not registered")
+	s.dial(t, "test")
+}
+
 func TestServer_Shutdown(t *testing.T) {
 	const notClosed = "The connection of the connector is not closed"
 
