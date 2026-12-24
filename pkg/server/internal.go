@@ -38,7 +38,7 @@ func NewInternal(conf *configv2.Config, child ...ChildServer) *Internal {
 func (s *Internal) Start() error {
 	logger.Log.Info("Start Internal server", slog.String("listen", s.Config.AccessProxy.HTTP.BindInternalApi))
 	if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return xerrors.WithStack(s.server.ListenAndServe())
+		return xerrors.WithStack(err)
 	}
 	return nil
 }
