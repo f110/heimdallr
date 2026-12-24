@@ -163,3 +163,25 @@ func TestServer_Start(t *testing.T) {
 		l.Close()
 	})
 }
+
+func TestInternal_Start(t *testing.T) {
+	err := logger.Init(&configv2.Logger{Level: "error"})
+	require.NoError(t, err)
+
+	t.Run("FailedToServe", func(t *testing.T) {
+		s := NewInternal(&configv2.Config{
+			AccessProxy: &configv2.AccessProxy{HTTP: &configv2.AuthProxyHTTP{BindInternalApi: "127.0.0.1:0"}},
+		})
+		var served []string
+		s.server.BaseContext = func(l net.Listener) context.Context {
+			served = append(served, l.Addr().String())
+			l.Close()
+			return context.Background()
+		}
+
+		err := s.Start()
+		require.ErrorIs(t, err, net.ErrClosed)
+		require.Len(t, served, 1, "Start should not listen again when it fails")
+		assert.ErrorContains(t, err, served[0], "Start should return the first error")
+	})
+}
