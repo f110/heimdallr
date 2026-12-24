@@ -2,7 +2,6 @@ package fsm
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/signal"
 	"slices"
@@ -51,16 +50,19 @@ func (f *FSM) SignalHandling(signals ...os.Signal) {
 	}()
 }
 
+// Loop runs the functions of the states until the shutdown is finished.
+// It returns the error which caused the shutdown, or nil if the shutdown was requested by Shutdown.
 func (f *FSM) Loop() error {
 	go func() {
 		f.nextState(f.initState, false)
 	}()
 
+	var loopErr error
 	closing := false
 	for {
 		t, open := <-f.ch
 		if !open {
-			return nil
+			return loopErr
 		}
 		// The function started before the shutdown can return after the shutdown has begun.
 		if closing && !t.closing {
@@ -68,6 +70,9 @@ func (f *FSM) Loop() error {
 		}
 		if t.state == f.closeState {
 			closing = true
+		}
+		if loopErr == nil {
+			loopErr = t.err
 		}
 
 		var fn StateFunc
@@ -79,8 +84,7 @@ func (f *FSM) Loop() error {
 
 		go func(closing bool) {
 			if nxt, err := fn(); err != nil {
-				fmt.Fprintf(os.Stderr, "%+v\n", err)
-				f.nextState(f.closeState, closing)
+				f.ch <- transition{state: f.closeState, closing: closing, err: err}
 			} else if nxt == CloseState {
 				close(f.ch)
 			} else if nxt == UnknownState {
@@ -97,6 +101,12 @@ func (f *FSM) Shutdown() {
 	f.nextState(f.closeState, false)
 }
 
+// ShutdownWithError is Shutdown for the failure outside the functions of the states. Loop returns err after the shutdown.
+// It does nothing if the shutdown has already begun.
+func (f *FSM) ShutdownWithError(err error) {
+	f.ch <- transition{state: f.closeState, err: err}
+}
+
 func (f *FSM) nextState(s State, closing bool) {
 	f.ch <- transition{state: s, closing: closing}
 }
@@ -105,4 +115,6 @@ type transition struct {
 	state State
 	// closing is true if the function started after the shutdown has begun requests the transition.
 	closing bool
+	// err is the cause of the transition to closeState.
+	err error
 }

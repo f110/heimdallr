@@ -1,6 +1,7 @@
 package fsm
 
 import (
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,4 +66,87 @@ func TestFSM_Shutdown(t *testing.T) {
 	}
 	assert.Equal(t, int32(0), runCount.Load(), "FSM should not go back to the state before the shutdown")
 	assert.Equal(t, int32(1), shutdownCount.Load(), "The shutdown should be done only once")
+}
+
+func TestFSM_LoopError(t *testing.T) {
+	const (
+		stateInit State = iota
+		stateShutdown
+	)
+	errInit := errors.New("init")
+	errServer := errors.New("server")
+
+	t.Run("StateFuncReturnsError", func(t *testing.T) {
+		var shutdownCount atomic.Int32
+		f := NewFSM(
+			map[State]StateFunc{
+				stateInit: func() (State, error) { return UnknownState, errInit },
+				stateShutdown: func() (State, error) {
+					shutdownCount.Add(1)
+					return CloseState, nil
+				},
+			},
+			stateInit,
+			stateShutdown,
+		)
+
+		require.ErrorIs(t, waitLoop(t, f), errInit)
+		assert.Equal(t, int32(1), shutdownCount.Load())
+	})
+
+	t.Run("ShutdownWithError", func(t *testing.T) {
+		var f *FSM
+		f = NewFSM(
+			map[State]StateFunc{
+				stateInit: func() (State, error) {
+					f.ShutdownWithError(errServer)
+					return UnknownState, errInit
+				},
+				stateShutdown: func() (State, error) {
+					time.Sleep(100 * time.Millisecond)
+					return CloseState, nil
+				},
+			},
+			stateInit,
+			stateShutdown,
+		)
+
+		require.ErrorIs(t, waitLoop(t, f), errServer, "Loop should return the error which caused the shutdown")
+	})
+
+	t.Run("ErrorAfterShutdown", func(t *testing.T) {
+		var f *FSM
+		f = NewFSM(
+			map[State]StateFunc{
+				stateInit: func() (State, error) {
+					f.Shutdown()
+					return UnknownState, errInit
+				},
+				stateShutdown: func() (State, error) {
+					time.Sleep(100 * time.Millisecond)
+					return CloseState, nil
+				},
+			},
+			stateInit,
+			stateShutdown,
+		)
+
+		require.NoError(t, waitLoop(t, f), "The error caused by the requested shutdown should be ignored")
+	})
+}
+
+func waitLoop(t *testing.T, f *FSM) error {
+	t.Helper()
+
+	loopErr := make(chan error, 1)
+	go func() {
+		loopErr <- f.Loop()
+	}()
+	select {
+	case err := <-loopErr:
+		return err
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "Loop is not finished")
+		return nil
+	}
 }
