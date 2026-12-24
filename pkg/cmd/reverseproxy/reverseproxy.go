@@ -339,14 +339,12 @@ func (m *mainProcess) setupServer() (fsm.State, error) {
 func (m *mainProcess) startServer() (fsm.State, error) {
 	m.wg.Go(func() {
 		if err := m.server.Start(); err != nil && err != http.ErrServerClosed {
-			fmt.Fprintf(os.Stderr, "%+v\n", err)
-			m.Shutdown()
+			m.ShutdownWithError(err)
 		}
 	})
 	m.wg.Go(func() {
 		if err := m.internalApi.Start(); err != nil && err != http.ErrServerClosed {
-			fmt.Fprintf(os.Stderr, "%+v\n", err)
-			m.Shutdown()
+			m.ShutdownWithError(err)
 		}
 	})
 
@@ -377,8 +375,7 @@ func (m *mainProcess) setupDashboard() (fsm.State, error) {
 func (m *mainProcess) startDashboard() (fsm.State, error) {
 	m.wg.Go(func() {
 		if err := m.dashboard.Start(); err != nil && err != http.ErrServerClosed {
-			fmt.Fprintf(os.Stderr, "%+v\n", err)
-			m.Shutdown()
+			m.ShutdownWithError(err)
 		}
 	})
 
