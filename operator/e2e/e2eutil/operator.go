@@ -193,6 +193,69 @@ func NamespacedOperatorManifest(manifest []byte, namespace string, caCert *x509.
 	return converted, nil
 }
 
+// KeepWebhookCertificate replaces the certificate of the webhook in objs with the certificate in current.
+// The fields can not be just removed from objs because Server-Side Apply deletes the fields that the same field manager no longer applies.
+func KeepWebhookCertificate(objs, current k8s.Objects) error {
+	var serverCert, serverKey, caBundle string
+	for _, obj := range current {
+		switch obj.GetKind() {
+		case "Secret":
+			if v, ok, _ := unstructured.NestedString(obj.Object, "stringData", "webhook.crt"); ok {
+				serverCert = v
+				serverKey, _, _ = unstructured.NestedString(obj.Object, "stringData", "webhook.key")
+			}
+		case "ValidatingWebhookConfiguration":
+			webhooks, _, err := unstructured.NestedSlice(obj.Object, "webhooks")
+			if err != nil {
+				return xerrors.WithStack(err)
+			}
+			for _, v := range webhooks {
+				caBundle, _, _ = unstructured.NestedString(v.(map[string]any), "clientConfig", "caBundle")
+			}
+		}
+	}
+	if serverCert == "" || serverKey == "" || caBundle == "" {
+		return xerrors.New("the current manifest doesn't have the certificate of the webhook")
+	}
+
+	for _, obj := range objs {
+		switch obj.GetKind() {
+		case "Secret":
+			if _, ok, _ := unstructured.NestedString(obj.Object, "stringData", "webhook.crt"); !ok {
+				continue
+			}
+			if err := unstructured.SetNestedField(obj.Object, serverCert, "stringData", "webhook.crt"); err != nil {
+				return xerrors.WithStack(err)
+			}
+			if err := unstructured.SetNestedField(obj.Object, serverKey, "stringData", "webhook.key"); err != nil {
+				return xerrors.WithStack(err)
+			}
+		case "CustomResourceDefinition":
+			if _, ok, _ := unstructured.NestedMap(obj.Object, "spec", "conversion", "webhook", "clientConfig"); !ok {
+				continue
+			}
+			if err := unstructured.SetNestedField(obj.Object, caBundle, "spec", "conversion", "webhook", "clientConfig", "caBundle"); err != nil {
+				return xerrors.WithStack(err)
+			}
+		case "ValidatingWebhookConfiguration":
+			webhooks, _, err := unstructured.NestedSlice(obj.Object, "webhooks")
+			if err != nil {
+				return xerrors.WithStack(err)
+			}
+			for _, v := range webhooks {
+				if err := unstructured.SetNestedField(v.(map[string]any), caBundle, "clientConfig", "caBundle"); err != nil {
+					return xerrors.WithStack(err)
+				}
+			}
+			if err := unstructured.SetNestedSlice(obj.Object, webhooks, "webhooks"); err != nil {
+				return xerrors.WithStack(err)
+			}
+		}
+	}
+
+	return nil
+}
+
 func clusterScopedName(name, namespace string) string {
 	return fmt.Sprintf("%s-%s", name, namespace)
 }
