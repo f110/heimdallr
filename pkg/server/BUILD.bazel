@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "server",
@@ -17,5 +17,22 @@ go_library(
         "@com_github_julienschmidt_httprouter//:httprouter",
         "@dev_f110_go_xerrors//:xerrors",
         "@org_golang_x_net//http2",
+    ],
+)
+
+go_test(
+    name = "server_test",
+    srcs = ["server_test.go"],
+    embed = [":server"],
+    deps = [
+        "//pkg/authproxy",
+        "//pkg/cert",
+        "//pkg/config/configv2",
+        "//pkg/connector",
+        "//pkg/database/memory",
+        "//pkg/logger",
+        "//pkg/netutil",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

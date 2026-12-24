@@ -109,6 +109,91 @@ func TestServer_Start(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestServer_Shutdown(t *testing.T) {
+	caCert, caPrivateKey, err := cert.CreateCertificateAuthority("test", "test", "test", "jp", "ecdsa")
+	require.NoError(t, err)
+	port, err := netutil.FindUnusedPort()
+	require.NoError(t, err)
+
+	conf := &configv2.Config{
+		AccessProxy: &configv2.AccessProxy{
+			Credential: &configv2.Credential{InternalToken: "internal-token"},
+		},
+		AuthorizationEngine: &configv2.AuthorizationEngine{},
+		CertificateAuthority: &configv2.CertificateAuthority{
+			Local: &configv2.CertificateAuthorityLocal{
+				PrivateKey: caPrivateKey,
+			},
+			Certificate: caCert,
+		},
+		RPCServer: &configv2.RPCServer{
+			Bind: fmt.Sprintf(":%d", port),
+		},
+		Logger: &configv2.Logger{
+			Level: "error",
+		},
+	}
+	err = logger.Init(conf.Logger)
+	require.NoError(t, err)
+	user := memory.NewUserDatabase(database.SystemUser)
+	token := memory.NewTokenDatabase(time.Hour)
+	auth.Init(conf, nil, user, token, nil)
+
+	ca, err := cert.NewCertificateAuthority(memory.NewCA(), conf.CertificateAuthority)
+	require.NoError(t, err)
+	s := NewServer(
+		conf,
+		user,
+		token,
+		memory.NewClusterDatabase(),
+		memory.NewRelayLocator(),
+		ca,
+		nil,
+	)
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- s.Start()
+	}()
+	err = netutil.WaitListen(fmt.Sprintf(":%d", port), 5*time.Second)
+	require.NoError(t, err)
+
+	caPool := x509.NewCertPool()
+	caPool.AddCert(caCert)
+	conn, err := grpc.NewClient(
+		fmt.Sprintf("127.0.0.1:%d", port),
+		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{ServerName: rpc.ServerHostname, RootCAs: caPool})),
+	)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	streamCtx := metadata.NewOutgoingContext(context.Background(), metadata.New(map[string]string{rpc.InternalTokenMetadataKey: "internal-token"}))
+	_, err = rpc.NewCertificateAuthorityClient(conn).WatchRevokedCert(streamCtx, &rpc.RequestWatchRevokedCert{})
+	require.NoError(t, err)
+	// The server has received the stream when it responds to the following call because they share the connection.
+	_, err = rpc.NewAdminClient(conn).Ping(context.Background(), &rpc.RequestPing{})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	shutdownErr := make(chan error, 1)
+	go func() {
+		shutdownErr <- s.Shutdown(ctx)
+	}()
+
+	select {
+	case err := <-shutdownErr:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "Shutdown should return when the context is done")
+	}
+	select {
+	case err := <-startErr:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "The server is not stopped")
+	}
+}
+
 func TestServicesViaServer(t *testing.T) {
 	hostname, err := os.Hostname()
 	require.NoError(t, err)

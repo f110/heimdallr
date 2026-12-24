@@ -75,17 +75,20 @@ func New(conf *configv2.Config, cluster database.ClusterDatabase, authProxy *aut
 	}
 
 	hostMultiplexer := NewHostMultiplexer(conf, authProxy, mux)
-	return &Server{
-		Config: conf,
-		server: &http.Server{
-			ErrorLog:    logger.CompatibleLogger,
-			IdleTimeout: 10 * time.Minute,
-			Handler:     hostMultiplexer,
-			TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){
-				connector.ProtocolName:         c.Accept,
-				authproxy.SocketProxyNextProto: authProxy.Accept,
-			},
+	s := &http.Server{
+		ErrorLog:    logger.CompatibleLogger,
+		IdleTimeout: 10 * time.Minute,
+		Handler:     hostMultiplexer,
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){
+			connector.ProtocolName:         c.Accept,
+			authproxy.SocketProxyNextProto: authProxy.Accept,
 		},
+	}
+	s.RegisterOnShutdown(authProxy.Shutdown)
+
+	return &Server{
+		Config:          conf,
+		server:          s,
 		connector:       c,
 		clusterDatabase: cluster,
 	}

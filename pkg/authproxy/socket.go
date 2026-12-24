@@ -131,7 +131,8 @@ type SocketProxy struct {
 	Config    *configv2.Config
 	connector *connector.Server
 
-	mu    sync.Mutex
+	mu sync.Mutex
+	// conns is nil after Shutdown.
 	conns map[string]*Stream
 }
 
@@ -173,6 +174,10 @@ func (s *SocketProxy) Accept(_ *http.Server, conn tlsConn, _ http.Handler) {
 	defer st.close()
 
 	s.mu.Lock()
+	if s.conns == nil {
+		s.mu.Unlock()
+		return
+	}
 	s.conns[conn.RemoteAddr().String()] = st
 	s.mu.Unlock()
 	defer func() {
@@ -199,10 +204,16 @@ func (s *SocketProxy) Accept(_ *http.Server, conn tlsConn, _ http.Handler) {
 	}
 }
 
+// Shutdown closes all streams. The connection accepted after Shutdown is closed immediately.
+// Shutdown doesn't wait for the streams to be closed.
 func (s *SocketProxy) Shutdown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	for _, st := range s.conns {
 		go st.close()
 	}
+	s.conns = nil
 }
 
 func NewStream(parent *SocketProxy, conn tlsConn, host string) *Stream {

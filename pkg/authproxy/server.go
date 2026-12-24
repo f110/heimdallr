@@ -45,6 +45,12 @@ func (p *AuthProxy) Accept(server *http.Server, conn *tls.Conn, handler http.Han
 	p.socketProxy.Accept(server, conn, handler)
 }
 
+// Shutdown closes the connections passed to Accept.
+// http.Server can't close them because it doesn't know the protocol of them.
+func (p *AuthProxy) Shutdown() {
+	p.socketProxy.Shutdown()
+}
+
 func (p *AuthProxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	requestId := p.requestId()
 	ctx := context.WithValue(req.Context(), "dispatch_time", time.Now())

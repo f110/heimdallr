@@ -63,7 +63,10 @@ const (
 	stateSetup
 	stateStartRPCServer
 	stateSetupRPCConn
-	stateRun
+	stateSetupServer
+	stateStartServer
+	stateSetupDashboard
+	stateStartDashboard
 	stateShuttingDown
 	stateWaitServerShutdown
 	stateShuttingDownRPCServer
@@ -123,7 +126,10 @@ func New() *mainProcess {
 			stateSetup:                   m.setup,
 			stateStartRPCServer:          m.startRPCServer,
 			stateSetupRPCConn:            m.setupAfterStartingRPCServer,
-			stateRun:                     m.run,
+			stateSetupServer:             m.setupServer,
+			stateStartServer:             m.startServer,
+			stateSetupDashboard:          m.setupDashboard,
+			stateStartDashboard:          m.startDashboard,
 			stateShuttingDown:            m.shuttingDown,
 			stateWaitServerShutdown:      m.waitServerShutdown,
 			stateShuttingDownRPCServer:   m.shuttingDownRPCServer,
@@ -236,6 +242,10 @@ func (m *mainProcess) shuttingDownRPCServer() (fsm.State, error) {
 		}
 	}
 
+	if m.rpcServerConn != nil {
+		m.rpcServerConn.Close()
+	}
+
 	if m.rpcServer != nil {
 		ctx, cancelFunc := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancelFunc()
@@ -296,62 +306,84 @@ func (m *mainProcess) IsReady() bool {
 	return false
 }
 
-func (m *mainProcess) startServer() {
+func (m *mainProcess) setupServer() (fsm.State, error) {
+	if m.config.AccessProxy.HTTP.Bind == "" {
+		return stateSetupDashboard, nil
+	}
+
 	rpcClient, err := rpcclient.NewWithInternalToken(m.rpcServerConn, m.config.AccessProxy.Credential.InternalToken)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
-		return
+		return fsm.UnknownState, err
 	}
 	front := authproxy.NewAuthProxy(m.config, m.connector, rpcClient)
 
 	idp, err := identityprovider.NewServer(m.config, m.userDatabase, m.sessionStore)
 	if err != nil {
-		rpcClient.Close()
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
-		return
+		return fsm.UnknownState, err
 	}
 	t := token.New(m.config, m.sessionStore, m.tokenDatabase)
 	resourceServer, err := internalapi.NewResourceServer(m.config, m.userDatabase)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
-		return
+		return fsm.UnknownState, err
 	}
+	m.server = server.New(m.config, m.clusterDatabase, front, m.connector, idp, t, resourceServer)
 
-	s := server.New(m.config, m.clusterDatabase, front, m.connector, idp, t, resourceServer)
-	m.server = s
-	if err := m.server.Start(); err != nil && err != http.ErrServerClosed {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
-	}
-}
-
-func (m *mainProcess) startInternalApiServer() {
 	internalApi := internalapi.New()
 	internalProbe := internalapi.NewProbe(m.IsReady)
 	internalProf := internalapi.NewProf()
-	resourceServer, err := internalapi.NewResourceServer(m.config, m.userDatabase)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
-		return
-	}
+	m.internalApi = server.NewInternal(m.config, internalApi, internalProbe, internalProf, resourceServer)
 
-	s := server.NewInternal(m.config, internalApi, internalProbe, internalProf, resourceServer)
-	m.internalApi = s
-	if err := m.internalApi.Start(); err != nil && err != http.ErrServerClosed {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
-	}
+	return stateStartServer, nil
 }
 
-func (m *mainProcess) startDashboard() {
-	dashboardServer, err := dashboard.NewServer(m.config, m.rpcServerConn)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
-		return
+func (m *mainProcess) startServer() (fsm.State, error) {
+	m.wg.Go(func() {
+		if err := m.server.Start(); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "%+v\n", err)
+		}
+	})
+	m.wg.Go(func() {
+		if err := m.internalApi.Start(); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "%+v\n", err)
+		}
+	})
+
+	if err := netutil.WaitListen(m.config.AccessProxy.HTTP.Bind, time.Second); err != nil {
+		return fsm.UnknownState, err
+	}
+	if err := netutil.WaitListen(m.config.AccessProxy.HTTP.BindInternalApi, time.Second); err != nil {
+		return fsm.UnknownState, err
 	}
 
-	m.dashboard = dashboardServer
-	if err := m.dashboard.Start(); err != nil && err != http.ErrServerClosed {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
+	return stateSetupDashboard, nil
+}
+
+func (m *mainProcess) setupDashboard() (fsm.State, error) {
+	if m.config.Dashboard.Bind == "" {
+		return fsm.WaitState, nil
 	}
+
+	dashboardServer, err := dashboard.NewServer(m.config, m.rpcServerConn)
+	if err != nil {
+		return fsm.UnknownState, err
+	}
+	m.dashboard = dashboardServer
+
+	return stateStartDashboard, nil
+}
+
+func (m *mainProcess) startDashboard() (fsm.State, error) {
+	m.wg.Go(func() {
+		if err := m.dashboard.Start(); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "%+v\n", err)
+		}
+	})
+
+	if err := netutil.WaitListen(m.config.Dashboard.Bind, 5*time.Second); err != nil {
+		return fsm.UnknownState, err
+	}
+
+	return fsm.WaitState, nil
 }
 
 func (m *mainProcess) startEmbedEtcd() error {
@@ -632,7 +664,7 @@ func (m *mainProcess) setupAfterStartingRPCServer() (fsm.State, error) {
 	}
 
 	auth.Init(m.config, m.sessionStore, m.userDatabase, m.tokenDatabase, m.revokedCert)
-	return stateRun, nil
+	return stateSetupServer, nil
 }
 
 func (m *mainProcess) startRPCServer() (fsm.State, error) {
@@ -685,44 +717,6 @@ func (m *mainProcess) startRPCServer() (fsm.State, error) {
 	}
 
 	return stateSetupRPCConn, nil
-}
-
-func (m *mainProcess) run() (fsm.State, error) {
-	if m.config.AccessProxy.HTTP.Bind != "" {
-		m.wg.Go(func() {
-
-			m.startServer()
-		})
-
-		m.wg.Go(func() {
-
-			m.startInternalApiServer()
-		})
-
-		if err := netutil.WaitListen(m.config.AccessProxy.HTTP.Bind, time.Second); err != nil {
-			return fsm.UnknownState, err
-		}
-		if err := netutil.WaitListen(m.config.AccessProxy.HTTP.BindInternalApi, time.Second); err != nil {
-			return fsm.UnknownState, err
-		}
-	}
-
-	if m.config.Dashboard.Bind != "" {
-		m.wg.Go(func() {
-
-			if err := netutil.WaitListen(m.config.AccessProxy.HTTP.BindInternalApi, 3*time.Second); err != nil {
-				return
-			}
-
-			m.startDashboard()
-		})
-
-		if err := netutil.WaitListen(m.config.Dashboard.Bind, 5*time.Second); err != nil {
-			return fsm.UnknownState, err
-		}
-	}
-
-	return fsm.WaitState, nil
 }
 
 func (m *mainProcess) waitMiddlewareShutdown() (fsm.State, error) {
