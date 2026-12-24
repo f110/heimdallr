@@ -16,6 +16,7 @@ import (
 	"log"
 	mrand "math/rand"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -542,47 +543,7 @@ func (p *Proxy) Reload(ctx context.Context) error {
 	}
 
 	if p.ca == "vault" && p.vaultCmd == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		cmd := exec.Command(
-			p.vaultBinaryPath,
-			"server",
-			"-dev",
-			fmt.Sprintf("-dev-listen-address=127.0.0.1:%d", p.vaultPort),
-			fmt.Sprintf("-dev-root-token-id=%s", p.vaultRootToken),
-		)
-		cmd.Env = append(cmd.Env, fmt.Sprintf("HOME=%s", p.dir))
-		if err := cmd.Start(); err != nil {
-			return xerrors.WithStack(err)
-		}
-		p.vaultCmd = cmd
-		if err := netutil.WaitListen(fmt.Sprintf(":%d", p.vaultPort), 10*time.Second); err != nil {
-			return err
-		}
-
-		vaultClient, err := vault.NewClient(fmt.Sprintf("http://127.0.0.1:%d", p.vaultPort), p.vaultRootToken, "pki", "")
-		if err != nil {
-			return err
-		}
-		if err := vaultClient.EnablePKI(ctx); err != nil {
-			return err
-		}
-		err = vaultClient.SetRole(ctx, vaultRoleName, &vault.Role{
-			AllowedDomains:   []string{rpc.ServerHostname},
-			AllowSubDomains:  true,
-			AllowLocalhost:   true,
-			AllowBareDomains: true,
-			AllowAnyName:     true,
-			EnforceHostnames: false,
-			ServerFlag:       true,
-			ClientFlag:       true,
-			KeyType:          "ec",
-			KeyBits:          256,
-		})
-		if err != nil {
-			return err
-		}
-		if err := vaultClient.SetCA(ctx, p.CA, p.caPrivateKey); err != nil {
+		if err := p.startVault(ctx); err != nil {
 			return err
 		}
 	}
@@ -616,6 +577,83 @@ func (p *Proxy) Reload(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (p *Proxy) startVault(ctx context.Context) error {
+	cmd := exec.Command(
+		p.vaultBinaryPath,
+		"server",
+		"-dev",
+		fmt.Sprintf("-dev-listen-address=127.0.0.1:%d", p.vaultPort),
+		fmt.Sprintf("-dev-root-token-id=%s", p.vaultRootToken),
+	)
+	cmd.Env = append(cmd.Env, fmt.Sprintf("HOME=%s", p.dir))
+	if *verbose {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+	}
+	if err := cmd.Start(); err != nil {
+		return xerrors.WithStack(err)
+	}
+	p.vaultCmd = cmd
+	if err := p.waitForVault(); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	vaultClient, err := vault.NewClient(p.vaultAddr, p.vaultRootToken, "pki", "")
+	if err != nil {
+		return err
+	}
+	if err := vaultClient.EnablePKI(ctx); err != nil {
+		return err
+	}
+	err = vaultClient.SetRole(ctx, vaultRoleName, &vault.Role{
+		AllowedDomains:   []string{rpc.ServerHostname},
+		AllowSubDomains:  true,
+		AllowLocalhost:   true,
+		AllowBareDomains: true,
+		AllowAnyName:     true,
+		EnforceHostnames: false,
+		ServerFlag:       true,
+		ClientFlag:       true,
+		KeyType:          "ec",
+		KeyBits:          256,
+	})
+	if err != nil {
+		return err
+	}
+	return vaultClient.SetCA(ctx, p.CA, p.caPrivateKey)
+}
+
+// waitForVault waits until the vault server is unsealed. It returns the error immediately if the process exits.
+func (p *Proxy) waitForVault() error {
+	exited := make(chan error, 1)
+	go func() { exited <- p.vaultCmd.Wait() }()
+
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+
+	client := &http.Client{Timeout: time.Second}
+	timeout := time.After(30 * time.Second)
+	for {
+		select {
+		case <-t.C:
+			res, err := client.Get(p.vaultAddr + "/v1/sys/health")
+			if err != nil {
+				continue
+			}
+			res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return nil
+			}
+		case err := <-exited:
+			return xerrors.Newf("vault exited before it is ready: %v", err)
+		case <-timeout:
+			return xerrors.New("waiting for starting vault is timed out")
+		}
+	}
 }
 
 func (p *Proxy) setupRPCClient() error {
