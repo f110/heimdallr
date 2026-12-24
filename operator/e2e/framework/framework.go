@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	"go.f110.dev/heimdallr/pkg/k8s/kind"
 	"go.f110.dev/heimdallr/pkg/k8s/registry"
 	certmanagermetav1 "go.f110.dev/heimdallr/pkg/k8s/thirdpartyapi/cert-manager/metav1"
+	"go.f110.dev/heimdallr/pkg/poll"
 	"go.f110.dev/heimdallr/pkg/testing/btesting"
 )
 
@@ -342,6 +344,65 @@ func (p *Proxy) Setup(m *btesting.Matcher, testUserId string, traits ...k8sfacto
 	return m.Must(err)
 }
 
+// Update updates the spec of the proxy. It doesn't wait for the completion of the rollout.
+func (p *Proxy) Update(m *btesting.Matcher, traits ...k8sfactory.Trait) bool {
+	current, err := p.client.ProxyV1alpha2.GetProxy(context.TODO(), p.proxy.Namespace, p.proxy.Name, metav1.GetOptions{})
+	m.Must(err)
+	updated, err := p.client.ProxyV1alpha2.UpdateProxy(context.TODO(), proxy.Factory(current, traits...), metav1.UpdateOptions{})
+	m.Must(err)
+	p.proxy = updated
+	return true
+}
+
+// Reload gets the latest proxy.
+func (p *Proxy) Reload(m *btesting.Matcher) *proxyv1alpha2.Proxy {
+	current, err := p.client.ProxyV1alpha2.GetProxy(context.TODO(), p.proxy.Namespace, p.proxy.Name, metav1.GetOptions{})
+	m.Must(err)
+	p.proxy = current
+	return current
+}
+
+// WaitTakeover waits until the operator whose version is different from the last one completes reconciling the proxy and its datastore.
+func (p *Proxy) WaitTakeover(m *btesting.Matcher) bool {
+	previous := p.proxy.Status.OperatorVersion
+	return m.Must(poll.PollImmediate(context.TODO(), 5*time.Second, 10*time.Minute, func(ctx context.Context) (bool, error) {
+		current, err := p.client.ProxyV1alpha2.GetProxy(ctx, p.proxy.Namespace, p.proxy.Name, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		ec := p.Datastore(m)
+		return current.Status.OperatorVersion != previous &&
+			ec.Status.OperatorVersion == current.Status.OperatorVersion &&
+			ec.Status.Phase == etcdv1alpha2.EtcdClusterPhaseRunning, nil
+	}))
+}
+
+// WaitRollout waits until all pods of the proxy are replaced with the pods of version.
+func (p *Proxy) WaitRollout(m *btesting.Matcher, version string) bool {
+	for name, repository := range map[string]string{
+		p.proxy.Name:                controllers.ProxyImageRepository,
+		p.proxy.Name + "-rpcserver": controllers.RPCServerImageRepository,
+		p.proxy.Name + "-dashboard": controllers.DashboardImageRepository,
+	} {
+		m.Must(e2eutil.WaitForRollout(context.TODO(), p.coreClient, p.proxy.Namespace, name, fmt.Sprintf("%s:%s", repository, version), 10*time.Minute))
+	}
+	return true
+}
+
+// EqualVersion checks the tag of the images that are used by the pods of the proxy.
+func (p *Proxy) EqualVersion(m *btesting.Matcher, version string) {
+	selector := fmt.Sprintf("app.kubernetes.io/name=heimdallr,app.kubernetes.io/instance=%s", p.proxy.Name)
+	pods, err := p.coreClient.CoreV1().Pods(p.proxy.Namespace).List(context.TODO(), k8smetav1.ListOptions{LabelSelector: selector})
+	m.NoError(err)
+	if len(pods.Items) == 0 {
+		m.Fail("Pod is not found")
+	}
+	for _, pod := range pods.Items {
+		_, tag, _ := strings.Cut(pod.Spec.Containers[0].Image, ":")
+		m.Equal(version, tag, pod.Name)
+	}
+}
+
 func (p *Proxy) Agent(clientCert bool) *Agent {
 	var cert *tls.Certificate
 	if clientCert {
@@ -456,6 +517,11 @@ func (e *EtcdClusters) Setup(m *btesting.Matcher, traits ...k8sfactory.Trait) bo
 	m.Must(err)
 	e.clusters[etcdCluster.GetName()] = etcdCluster
 	return m.Must(e2eutil.WaitForStatusOfEtcdClusterBecome(e.client, etcdCluster, etcdv1alpha2.EtcdClusterPhaseRunning, 10*time.Minute))
+}
+
+// Add adds the existing cluster so that it can be handled by EtcdCluster.
+func (e *EtcdClusters) Add(etcdCluster *etcdv1alpha2.EtcdCluster) {
+	e.clusters[etcdCluster.Name] = etcdCluster
 }
 
 func (e *EtcdClusters) EtcdCluster(name string) *EtcdCluster {
