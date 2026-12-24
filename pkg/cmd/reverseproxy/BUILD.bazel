@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "reverseproxy",
@@ -40,5 +40,22 @@ go_library(
         "@org_golang_google_grpc//connectivity",
         "@org_golang_google_grpc//credentials",
         "@org_golang_google_grpc//keepalive",
+    ],
+)
+
+go_test(
+    name = "reverseproxy_test",
+    srcs = ["reverseproxy_test.go"],
+    embed = [":reverseproxy"],
+    deps = [
+        "//pkg/authproxy",
+        "//pkg/config/configv2",
+        "//pkg/connector",
+        "//pkg/database/memory",
+        "//pkg/fsm",
+        "//pkg/logger",
+        "//pkg/netutil",
+        "//pkg/server",
+        "@com_github_stretchr_testify//require",
     ],
 )
