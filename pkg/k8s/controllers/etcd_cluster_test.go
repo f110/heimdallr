@@ -330,7 +330,7 @@ func TestEtcdCluster_AllMembers(t *testing.T) {
 	// The member that is created by the older operator or runs etcd v3.4 uses the URL that is derived from the IP address.
 	ipBasedPod := k8sfactory.PodFactory(c.newEtcdPod("v3.4.3", 1, "new", nil, false), k8sfactory.Created, k8sfactory.Ready)
 	ipBasedPod.Status.PodIP = "10.0.0.1"
-	nameBasedPod := k8sfactory.PodFactory(c.newEtcdPod(defaultEtcdVersion, 2, "existing", nil, false), k8sfactory.Created, k8sfactory.Ready)
+	nameBasedPod := k8sfactory.PodFactory(c.newEtcdPod(etcd.RecommendedVersion, 2, "existing", nil, false), k8sfactory.Created, k8sfactory.Ready)
 	nameBasedPod.Status.PodIP = "10.0.0.2"
 	c.SetOwnedPods([]*corev1.Pod{ipBasedPod, nameBasedPod})
 
@@ -401,11 +401,11 @@ func findContainer(containers []corev1.Container, name string) *corev1.Container
 func TestEtcdCluster_ShouldUpdate(t *testing.T) {
 	t.Run("Same spec", func(t *testing.T) {
 		c := newTestEtcdCluster(t)
-		pod := k8sfactory.PodFactory(c.newEtcdPod(defaultEtcdVersion, 1, "new", nil, false), k8sfactory.Created)
+		pod := k8sfactory.PodFactory(c.newEtcdPod(etcd.RecommendedVersion, 1, "new", nil, false), k8sfactory.Created)
 		assert.False(t, c.ShouldUpdate(pod))
 
 		pod = k8sfactory.PodFactory(
-			c.newEtcdPod(defaultEtcdVersion, 2, "existing", []string{"test-1=https://10-0-0-1.default.pod.cluster.local:2380"}, false),
+			c.newEtcdPod(etcd.RecommendedVersion, 2, "existing", []string{"test-1=https://10-0-0-1.default.pod.cluster.local:2380"}, false),
 			k8sfactory.Created,
 		)
 		assert.False(t, c.ShouldUpdate(pod))
@@ -413,14 +413,14 @@ func TestEtcdCluster_ShouldUpdate(t *testing.T) {
 
 	t.Run("Don't have the hash of the spec", func(t *testing.T) {
 		c := newTestEtcdCluster(t)
-		pod := k8sfactory.PodFactory(c.newEtcdPod(defaultEtcdVersion, 1, "new", nil, false), k8sfactory.Created)
+		pod := k8sfactory.PodFactory(c.newEtcdPod(etcd.RecommendedVersion, 1, "new", nil, false), k8sfactory.Created)
 		delete(pod.Annotations, etcd.AnnotationKeyPodSpecHash)
 		assert.True(t, c.ShouldUpdate(pod))
 	})
 
 	t.Run("Spec is changed", func(t *testing.T) {
 		c := newTestEtcdCluster(t)
-		pod := k8sfactory.PodFactory(c.newEtcdPod(defaultEtcdVersion, 1, "new", nil, false), k8sfactory.Created)
+		pod := k8sfactory.PodFactory(c.newEtcdPod(etcd.RecommendedVersion, 1, "new", nil, false), k8sfactory.Created)
 		c.Spec.AntiAffinity = !c.Spec.AntiAffinity
 		assert.True(t, c.ShouldUpdate(pod))
 	})

@@ -307,7 +307,7 @@ func TestEtcdController(t *testing.T) {
 				etcdMockCluster.AddMember(&etcdserverpb.Member{Name: v.Pod.Name})
 				e.Status.Members = append(e.Status.Members, etcdv1alpha2.MemberStatus{Name: v.Pod.Name})
 			}
-			tempMemberPod := cluster.newTemporaryMemberPodSpec(defaultEtcdVersion, []string{})
+			tempMemberPod := cluster.newTemporaryMemberPodSpec(etcd.RecommendedVersion, []string{})
 			runner.RegisterFixtures(k8sfactory.PodFactory(tempMemberPod, k8sfactory.Created, k8sfactory.Ready, k8sfactory.Annotation(etcd.PodAnnotationKeyRunningAt, runner.Now.Format(time.RFC3339))))
 
 			err = runner.Reconcile(controller, e)
@@ -357,7 +357,7 @@ func TestEtcdController(t *testing.T) {
 				etcdMockCluster.AddMember(&etcdserverpb.Member{Name: v.Pod.Name})
 				e.Status.Members = append(e.Status.Members, etcdv1alpha2.MemberStatus{Name: v.Pod.Name})
 			}
-			tempMemberPod := cluster.newTemporaryMemberPodSpec(defaultEtcdVersion, []string{})
+			tempMemberPod := cluster.newTemporaryMemberPodSpec(etcd.RecommendedVersion, []string{})
 			runner.RegisterFixtures(k8sfactory.PodFactory(tempMemberPod, k8sfactory.Ready, k8sfactory.Annotation(etcd.PodAnnotationKeyRunningAt, runner.Now.Format(time.RFC3339))))
 
 			err = runner.Reconcile(controller, e)
@@ -403,7 +403,7 @@ func TestEtcdController(t *testing.T) {
 			etcdMockCluster.AddMember(&etcdserverpb.Member{Name: v.Pod.Name})
 			e.Status.Members = append(e.Status.Members, etcdv1alpha2.MemberStatus{Name: v.Pod.Name})
 		}
-		tempMemberPod := cluster.newTemporaryMemberPodSpec(defaultEtcdVersion, []string{})
+		tempMemberPod := cluster.newTemporaryMemberPodSpec(etcd.RecommendedVersion, []string{})
 		runner.RegisterFixtures(k8sfactory.PodFactory(tempMemberPod, k8sfactory.Created, k8sfactory.Ready, k8sfactory.Annotation(etcd.PodAnnotationKeyRunningAt, runner.Now.Format(time.RFC3339))))
 
 		err = runner.Reconcile(controller, e)
@@ -579,7 +579,7 @@ func TestEtcdController(t *testing.T) {
 			etcdMockCluster.AddMember(&etcdserverpb.Member{Name: v.Pod.Name})
 			e.Status.Members = append(e.Status.Members, etcdv1alpha2.MemberStatus{Name: v.Pod.Name})
 		}
-		tempMemberPod := cluster.newTemporaryMemberPodSpec(defaultEtcdVersion, []string{})
+		tempMemberPod := cluster.newTemporaryMemberPodSpec(etcd.RecommendedVersion, []string{})
 		// If only exists a temporary member, always failed the readiness probe of the etcd controller.
 		// Hence, The status of the Pod is not ready.
 		tempMemberPod = k8sfactory.PodFactory(tempMemberPod,

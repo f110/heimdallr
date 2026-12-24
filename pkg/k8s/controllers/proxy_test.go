@@ -13,6 +13,7 @@ import (
 
 	"go.f110.dev/heimdallr/pkg/config/configv2"
 
+	"go.f110.dev/heimdallr/pkg/k8s/api/etcd"
 	"go.f110.dev/heimdallr/pkg/k8s/api/etcdv1alpha2"
 	"go.f110.dev/heimdallr/pkg/k8s/api/proxy"
 	"go.f110.dev/heimdallr/pkg/k8s/api/proxyv1alpha2"
@@ -54,6 +55,13 @@ func (r *HeimdallrProxy) PrepareCompleted(ec *etcdv1alpha2.EtcdCluster) []runtim
 }
 
 func TestHeimdallrProxy_EtcdCluster(t *testing.T) {
+	t.Run("DefaultVersion", func(t *testing.T) {
+		hp := NewHeimdallrProxy(HeimdallrProxyParams{Spec: proxy.Factory(nil)})
+
+		etcdC, _ := hp.EtcdCluster()
+		assert.Equal(t, etcd.RecommendedVersion, etcdC.Spec.Version)
+	})
+
 	t.Run("MinIO", func(t *testing.T) {
 		p := proxy.Factory(nil,
 			proxy.EtcdDataStore,
