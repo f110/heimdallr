@@ -87,7 +87,7 @@ tag-container:
 	$(BAZEL) query 'kind(sh_binary, //container/...)' | xargs -n1 $(BAZEL) run --stamp
 
 run-e2e:
-	$(BAZEL) test --config e2e //operator/e2e/test:test_test
+	$(BAZEL) test --config e2e //operator/e2e/test:test_test //operator/e2e/upgrade:upgrade_test
 
 migrate:
 	$(BAZEL) run @dev_f110_protoc_ddl//cmd/migrate -- --schema $(CURDIR)/pkg/database/mysql/entity/schema.sql --driver mysql --dsn "$(DSN)" --execute

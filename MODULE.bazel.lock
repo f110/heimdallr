@@ -366,6 +366,34 @@
         ]
       }
     },
+    "//build/rules/release:module.bzl%previous_release_extension": {
+      "general": {
+        "bzlTransitiveDigest": "vwR/jpjBe6uQy3YlR+T8sZDLbtzizLxhi2XuDsq4WNc=",
+        "usagesDigest": "ZSl3rqTATuPdeOODawYd4iOYntYGUYx7U97GcJ4C2f4=",
+        "recordedFileInputs": {},
+        "recordedDirentsInputs": {},
+        "envVariables": {},
+        "generatedRepoSpecs": {
+          "heimdallr_previous_release_manifest": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
+            "attributes": {
+              "downloaded_file_path": "all-in-one.yaml",
+              "sha256": "f3ae7af4cca9134ff198ca573ee26f973333ecf52181779f7cafe5ee9db4b921",
+              "urls": [
+                "https://github.com/f110/heimdallr/releases/download/v0.17.0/all-in-one.yaml"
+              ]
+            }
+          }
+        },
+        "recordedRepoMappingEntries": [
+          [
+            "",
+            "bazel_tools",
+            "bazel_tools"
+          ]
+        ]
+      }
+    },
     "//build/rules/vault:module.bzl%vault_extension": {
       "general": {
         "bzlTransitiveDigest": "AGx4cMRFk0FFuXt/87BpebX2FFmZGRp23ekGNjNN3eY=",

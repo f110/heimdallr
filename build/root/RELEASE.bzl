@@ -1,6 +1,11 @@
 VERSION = "latest"
 RELEASE_BRANCH = "master"
 
+# The latest stable release. The e2e test upgrades the operator from this release.
+PREVIOUS_RELEASE = "v0.17.0"
+PREVIOUS_RELEASE_ETCD_VERSION = "v3.5.1"
+PREVIOUS_RELEASE_MANIFEST_SHA256 = "f3ae7af4cca9134ff198ca573ee26f973333ecf52181779f7cafe5ee9db4b921"
+
 PLATFORMS = [
     "linux_amd64",
     "darwin_amd64",
