@@ -480,6 +480,7 @@ func TestAuthentication_UnaryCall(t *testing.T) {
 				},
 			},
 			AuthorizationEngine: &configv2.AuthorizationEngine{
+				RootUsers: []string{"root@example.com"},
 				Roles: []*configv2.Role{
 					{
 						Name: "test",
@@ -550,6 +551,28 @@ func TestAuthentication_UnaryCall(t *testing.T) {
 		user, err := a.UnaryCall(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, database.SystemUser.Id, user.Id)
+	})
+
+	t.Run("with root user", func(t *testing.T) {
+		t.Parallel()
+
+		stored := &database.User{Id: "root@example.com", Roles: []string{"test"}}
+		err := u.Set(context.Background(), stored)
+		require.NoError(t, err)
+		newToken, err := token.SetUser("root@example.com")
+		require.NoError(t, err)
+
+		md := metadata.New(map[string]string{rpc.TokenMetadataKey: newToken.Token})
+		ctx := metadata.NewIncomingContext(context.Background(), md)
+
+		user, err := a.UnaryCall(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "root@example.com", user.Id)
+		assert.Equal(t, []string{"test"}, user.Roles)
+		assert.True(t, user.Admin)
+		assert.True(t, user.RootUser)
+		assert.False(t, stored.Admin)
+		assert.False(t, stored.RootUser)
 	})
 
 	t.Run("not provide metadata", func(t *testing.T) {

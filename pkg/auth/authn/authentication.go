@@ -335,8 +335,10 @@ func (a *authentication) authenticateByMetadata(ctx context.Context, md metadata
 		return rootUser, nil
 	}
 	if rootUser != nil {
-		user.Admin = true
-		user.RootUser = true
+		u := *user
+		u.Admin = true
+		u.RootUser = true
+		return &u, nil
 	}
 
 	return user, nil
