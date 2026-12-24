@@ -99,6 +99,7 @@ func (s *Server) Start() error {
 	if err != nil {
 		return xerrors.WithStack(err)
 	}
+	defer l.Close()
 	listener := tls.NewListener(l, &tls.Config{
 		MinVersion:     tls.VersionTLS12,
 		CipherSuites:   allowCipherSuites,
