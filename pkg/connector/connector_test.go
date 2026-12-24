@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -169,5 +170,38 @@ func TestServer_DialUpstream(t *testing.T) {
 		_, err := conn.Write([]byte("hello\n"))
 		require.NoError(t, err)
 		assert.Equal(t, name+":hello\n", requireClosed(t, read, "No response from the backend of "+name))
+	}
+}
+
+func TestRelay_Close(t *testing.T) {
+	s := newTestServer(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	r := &Relay{Addr: l.Addr().(*net.TCPAddr), name: "test", server: s.Server, listener: l, accepted: make(map[string]net.Conn)}
+	served := make(chan struct{})
+	go func() {
+		r.Serve()
+		close(served)
+	}()
+
+	const numConns = 10
+	conns := make([]net.Conn, numConns)
+	for i := range conns {
+		conns[i], err = net.Dial("tcp", l.Addr().String())
+		require.NoError(t, err)
+		defer conns[i].Close()
+	}
+	require.Eventually(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.accepted) == numConns
+	}, 5*time.Second, 10*time.Millisecond)
+
+	r.Close()
+	requireClosed(t, served, "The listener is not closed")
+	for _, c := range conns {
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err := c.Read(make([]byte, 1))
+		assert.ErrorIs(t, err, io.EOF)
 	}
 }
