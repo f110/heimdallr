@@ -62,14 +62,6 @@ func TestAuthorization(t *testing.T) {
 		t.Run("Subset of path", func(t *testing.T) {
 			t.Parallel()
 
-			backend := &configv2.Backend{
-				Name:         "public-path",
-				DisableAuthn: true,
-				Permissions: []*configv2.Permission{
-					{Name: "ok", Locations: []configv2.Location{{Get: "/ok"}}},
-				},
-			}
-
 			cases := []struct {
 				Path      string
 				ExpectErr error
@@ -82,6 +74,13 @@ func TestAuthorization(t *testing.T) {
 				t.Run("", func(t *testing.T) {
 					t.Parallel()
 
+					backend := &configv2.Backend{
+						Name:         "public-path",
+						DisableAuthn: true,
+						Permissions: []*configv2.Permission{
+							{Name: "ok", Locations: []configv2.Location{{Get: "/ok"}}},
+						},
+					}
 					a := newAuthorization(t, backend, &configv2.Role{})
 					req := httptest.NewRequest(http.MethodGet, "http://"+backend.Name+"."+serverName+c.Path, nil)
 					err := a.Authorization(context.TODO(), req, nil)
@@ -152,19 +151,6 @@ func TestAuthorization(t *testing.T) {
 		t.Run("Secure backend", func(t *testing.T) {
 			t.Parallel()
 
-			backend := &configv2.Backend{
-				Name: "topsecret",
-				Permissions: []*configv2.Permission{
-					{Name: "ok", Locations: []configv2.Location{{Get: "/ok"}}},
-				},
-				MaxSessionDuration: &configv2.Duration{Duration: 1 * time.Minute},
-			}
-			role := &configv2.Role{
-				Name: "test",
-				Bindings: []*configv2.Binding{
-					{Backend: "topsecret", Permission: "ok"},
-				},
-			}
 			user := &database.User{Id: "foobar@example.com", Roles: []string{"test"}}
 
 			cases := []struct {
@@ -180,6 +166,19 @@ func TestAuthorization(t *testing.T) {
 				t.Run("", func(t *testing.T) {
 					t.Parallel()
 
+					backend := &configv2.Backend{
+						Name: "topsecret",
+						Permissions: []*configv2.Permission{
+							{Name: "ok", Locations: []configv2.Location{{Get: "/ok"}}},
+						},
+						MaxSessionDuration: &configv2.Duration{Duration: 1 * time.Minute},
+					}
+					role := &configv2.Role{
+						Name: "test",
+						Bindings: []*configv2.Binding{
+							{Backend: "topsecret", Permission: "ok"},
+						},
+					}
 					a := newAuthorization(t, backend, role)
 					req := httptest.NewRequest(http.MethodGet, "http://"+backend.Name+"."+serverName+"/ok", nil)
 					err := a.Authorization(context.TODO(), req, &authn.Identity{User: user, Session: c.Session})
