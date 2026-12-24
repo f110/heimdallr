@@ -7,7 +7,9 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -87,4 +89,38 @@ func TestServer_Shutdown(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, buf)
 	assert.Equal(t, authproxy.TypeMessage, buf[0])
+}
+
+func TestServer_Start(t *testing.T) {
+	err := logger.Init(&configv2.Logger{Level: "error"})
+	require.NoError(t, err)
+
+	t.Run("BindHttpIsInUse", func(t *testing.T) {
+		inUse, err := net.Listen("tcp", ":0")
+		require.NoError(t, err)
+		defer inUse.Close()
+		port, err := netutil.FindUnusedPort()
+		require.NoError(t, err)
+
+		conf := &configv2.Config{
+			AccessProxy: &configv2.AccessProxy{
+				HTTP: &configv2.AuthProxyHTTP{
+					Bind:        fmt.Sprintf(":%d", port),
+					BindHttp:    fmt.Sprintf(":%d", inUse.Addr().(*net.TCPAddr).Port),
+					Certificate: &configv2.Certificate{},
+				},
+				Credential: &configv2.Credential{},
+			},
+			CertificateAuthority: &configv2.CertificateAuthority{},
+			Logger:               &configv2.Logger{},
+		}
+		c := connector.NewServer(conf, nil, memory.NewRelayLocator())
+		s := New(conf, memory.NewClusterDatabase(), authproxy.NewAuthProxy(conf, c, nil), c)
+		err = s.Start()
+		require.ErrorIs(t, err, syscall.EADDRINUSE)
+
+		l, err := net.Listen("tcp", conf.AccessProxy.HTTP.Bind)
+		require.NoError(t, err, "Start should close the listener when it fails")
+		l.Close()
+	})
 }
