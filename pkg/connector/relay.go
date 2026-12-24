@@ -110,6 +110,9 @@ func (r *Relay) Close() {
 		logger.Log.Info("Failure delete relay record", slog.Any("error", err))
 	}
 	r.listener.Close()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, c := range r.accepted {
 		c.Close()
 	}

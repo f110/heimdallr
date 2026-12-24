@@ -32,7 +32,10 @@ go_test(
         "//pkg/database/memory",
         "//pkg/logger",
         "//pkg/netutil",
+        "//pkg/rpc",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
     ],
 )

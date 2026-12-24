@@ -300,8 +300,10 @@ type Server struct {
 	mu            sync.RWMutex
 	conns         map[string]*tls.Conn
 	dials         map[uint32]chan *dialSuccess
-	serveStreams  map[uint32]io.Writer
 	roundTrippers map[string]http.RoundTripper
+	// streams is the streams of each connection. The connector assigns the ID of the stream, so it is unique only in the connection.
+	// It is nil after Shutdown.
+	streams map[net.Conn]map[uint32]io.WriteCloser
 }
 
 func NewServer(conf *configv2.Config, rpcConn *grpc.ClientConn, locator database.RelayLocator) *Server {
@@ -314,8 +316,8 @@ func NewServer(conf *configv2.Config, rpcConn *grpc.ClientConn, locator database
 		client:        c,
 		conns:         make(map[string]*tls.Conn),
 		dials:         make(map[uint32]chan *dialSuccess),
-		serveStreams:  make(map[uint32]io.Writer),
 		roundTrippers: make(map[string]http.RoundTripper),
+		streams:       make(map[net.Conn]map[uint32]io.WriteCloser),
 	}
 }
 
@@ -332,8 +334,10 @@ func (s *Server) Accept(_ *http.Server, conn *tls.Conn, _ http.Handler) {
 	}
 	name := conn.ConnectionState().PeerCertificates[0].Subject.CommonName
 
-	s.setUpstreamConn(name, conn)
-	defer s.deleteUpstreamConn(name)
+	if !s.setUpstreamConn(name, conn) {
+		return
+	}
+	defer s.deleteUpstreamConn(name, conn)
 
 	stat.Value.NewAgent()
 	defer stat.Value.RemoveAgent()
@@ -358,6 +362,18 @@ func (s *Server) Accept(_ *http.Server, conn *tls.Conn, _ http.Handler) {
 	if err != nil && err != io.EOF {
 		logger.Log.Info("Something occurred", slog.Any("error", err))
 	}
+}
+
+// Shutdown closes the connections of all connectors. The connection accepted after Shutdown is closed immediately.
+// Shutdown doesn't wait for the connections to be closed.
+func (s *Server) Shutdown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for conn, streams := range s.streams {
+		go closeConn(conn, streams)
+	}
+	s.streams = nil
 }
 
 func (s *Server) Serve(conn net.Conn) error {
@@ -409,8 +425,11 @@ func (s *Server) Serve(conn net.Conn) error {
 			}
 			streamId := binary.BigEndian.Uint32(buf[:4])
 			s.mu.Lock()
-			c := s.serveStreams[streamId]
+			c, ok := s.streams[conn][streamId]
 			s.mu.Unlock()
+			if !ok {
+				continue
+			}
 			switch c.(type) {
 			case *tls.Conn:
 				// if c is *tls.Conn, then It's Relay connection.
@@ -442,7 +461,7 @@ func (s *Server) DialUpstream(ctx context.Context, name string) (net.Conn, error
 	}
 	binary.BigEndian.PutUint32(id, uint32(i.Int64()))
 
-	ch := make(chan *dialSuccess)
+	ch := make(chan *dialSuccess, 1)
 	s.mu.Lock()
 	s.dials[uint32(i.Int64())] = ch
 	s.mu.Unlock()
@@ -458,12 +477,10 @@ func (s *Server) DialUpstream(ctx context.Context, name string) (net.Conn, error
 		return nil, xerrors.NewWithStack("connector: canceled")
 	case su := <-ch:
 		r, w := io.Pipe()
-		c := NewConn(conn, su.streamId, r, su.remoteAddr)
-
-		s.mu.Lock()
-		s.serveStreams[su.streamId] = w
-		s.mu.Unlock()
-		return c, nil
+		if !s.addStream(conn, su.streamId, w) {
+			return nil, xerrors.NewWithStack("connector: disconnected")
+		}
+		return NewConn(conn, su.streamId, r, su.remoteAddr), nil
 	}
 }
 
@@ -475,7 +492,7 @@ func (s *Server) dialUpstreamViaRelay(ctx context.Context, name string) (net.Con
 	return NewConnThroughRelay(ctx, conn)
 }
 
-func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.Writer, dialId uint32) (uint32, *net.TCPAddr, error) {
+func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.WriteCloser, dialId uint32) (uint32, *net.TCPAddr, error) {
 	b, ok := s.Config.AccessProxy.GetBackend(name)
 	if !ok {
 		return 0, nil, xerrors.NewWithStack("connector: backend not found")
@@ -488,7 +505,7 @@ func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.Wri
 	id := make([]byte, 4)
 	binary.BigEndian.PutUint32(id, dialId)
 
-	ch := make(chan *dialSuccess)
+	ch := make(chan *dialSuccess, 1)
 	s.mu.Lock()
 	s.dials[dialId] = ch
 	s.mu.Unlock()
@@ -503,9 +520,9 @@ func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.Wri
 	case <-ctx.Done():
 		return 0, nil, xerrors.NewWithStack("connector: canceled")
 	case su := <-ch:
-		s.mu.Lock()
-		s.serveStreams[su.streamId] = w
-		s.mu.Unlock()
+		if !s.addStream(conn, su.streamId, w) {
+			return 0, nil, xerrors.NewWithStack("connector: disconnected")
+		}
 		return su.streamId, su.remoteAddr, nil
 	}
 }
@@ -561,16 +578,51 @@ func (s *Server) getUpstreamConn(name string) (*tls.Conn, bool) {
 	return conn, ok
 }
 
-func (s *Server) setUpstreamConn(name string, conn *tls.Conn) {
+// setUpstreamConn returns false if the server is already shut down.
+func (s *Server) setUpstreamConn(name string, conn *tls.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.streams == nil {
+		return false
+	}
 	s.conns[name] = conn
+	s.streams[conn] = make(map[uint32]io.WriteCloser)
+	return true
 }
 
-func (s *Server) deleteUpstreamConn(name string) {
+func (s *Server) deleteUpstreamConn(name string, conn *tls.Conn) {
+	s.mu.Lock()
+	streams := s.streams[conn]
+	delete(s.conns, name)
+	delete(s.streams, conn)
+	s.mu.Unlock()
+
+	closeConn(conn, streams)
+}
+
+// addStream returns false if the connection is already closed.
+func (s *Server) addStream(conn net.Conn, streamId uint32, w io.WriteCloser) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	delete(s.conns, name)
+	streams, ok := s.streams[conn]
+	if !ok {
+		return false
+	}
+	streams[streamId] = w
+	return true
+}
+
+// closeConn closes the connection and the streams of it.
+// The reader of the stream gets io.ErrUnexpectedEOF because the stream is not finished by the backend.
+func closeConn(conn net.Conn, streams map[uint32]io.WriteCloser) {
+	conn.Close()
+	for _, w := range streams {
+		if p, ok := w.(*io.PipeWriter); ok {
+			p.CloseWithError(io.ErrUnexpectedEOF)
+			continue
+		}
+		w.Close()
+	}
 }
