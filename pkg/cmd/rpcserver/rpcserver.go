@@ -48,6 +48,7 @@ type mainProcess struct {
 	configReloader *configutil.Reloader
 
 	server *rpcserver.Server
+	wg     sync.WaitGroup
 
 	datastoreType   string
 	etcdClient      *clientv3.Client
@@ -182,11 +183,11 @@ func (m *mainProcess) setup() (fsm.State, error) {
 }
 
 func (m *mainProcess) start() (fsm.State, error) {
-	go func() {
+	m.wg.Go(func() {
 		if err := m.server.Start(); err != nil {
-			fmt.Fprintf(os.Stderr, "%+v\n", err)
+			m.ShutdownWithError(err)
 		}
-	}()
+	})
 
 	if m.datastoreType == datastoreTypeEtcd {
 		c, err := etcd.NewCompactor(m.etcdClient)
@@ -211,6 +212,7 @@ func (m *mainProcess) shutdown() (fsm.State, error) {
 			fmt.Fprintf(os.Stderr, "%+v\n", err)
 		}
 	}
+	m.wg.Wait()
 	if m.relayLocator != nil {
 		v, ok := m.relayLocator.(*etcd.RelayLocator)
 		if ok {

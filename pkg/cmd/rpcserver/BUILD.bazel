@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "rpcserver",
@@ -23,5 +23,20 @@ go_library(
         "@io_etcd_go_etcd_client_v3//:client",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//connectivity",
+    ],
+)
+
+go_test(
+    name = "rpcserver_test",
+    srcs = ["rpcserver_test.go"],
+    embed = [":rpcserver"],
+    deps = [
+        "//pkg/cert",
+        "//pkg/config/configv2",
+        "//pkg/database/memory",
+        "//pkg/fsm",
+        "//pkg/logger",
+        "//pkg/rpc/rpcserver",
+        "@com_github_stretchr_testify//require",
     ],
 )
