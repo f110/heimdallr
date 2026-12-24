@@ -594,7 +594,9 @@ func (s *Server) setUpstreamConn(name string, conn *tls.Conn) bool {
 func (s *Server) deleteUpstreamConn(name string, conn *tls.Conn) {
 	s.mu.Lock()
 	streams := s.streams[conn]
-	delete(s.conns, name)
+	if s.conns[name] == conn {
+		delete(s.conns, name)
+	}
 	delete(s.streams, conn)
 	s.mu.Unlock()
 
