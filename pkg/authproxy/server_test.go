@@ -53,15 +53,10 @@ func TestNewFrontendProxy(t *testing.T) {
 }
 
 func TestFrontendProxy_ServeHTTP(t *testing.T) {
-	mockProxy := &dummyHttpProxy{}
-	v := NewAuthProxy(&configv2.Config{
-		Logger: &configv2.Logger{},
-	}, nil, nil)
-	v.httpProxy = mockProxy
-
 	t.Run("GitHub Webhook", func(t *testing.T) {
 		t.Parallel()
 
+		v, mockProxy := newDummyAuthProxy()
 		req := httptest.NewRequest(http.MethodPost, "http://test.example.com", nil)
 		req.Header.Set("X-Hub-Signature", "test")
 		r := httptest.NewRecorder()
@@ -73,6 +68,7 @@ func TestFrontendProxy_ServeHTTP(t *testing.T) {
 	t.Run("Slack Webhook", func(t *testing.T) {
 		t.Parallel()
 
+		v, mockProxy := newDummyAuthProxy()
 		req := httptest.NewRequest(http.MethodPost, "http://test.example.com", nil)
 		req.Header.Set("X-Slack-Signature", "test")
 		r := httptest.NewRecorder()
@@ -84,10 +80,19 @@ func TestFrontendProxy_ServeHTTP(t *testing.T) {
 	t.Run("other", func(t *testing.T) {
 		t.Parallel()
 
+		v, mockProxy := newDummyAuthProxy()
 		req := httptest.NewRequest(http.MethodPost, "http://test.example.com", nil)
 		r := httptest.NewRecorder()
 		v.ServeHTTP(r, req)
 
 		assert.Greater(t, len(mockProxy.requests), 0)
 	})
+}
+
+func newDummyAuthProxy() (*AuthProxy, *dummyHttpProxy) {
+	mockProxy := &dummyHttpProxy{}
+	v := NewAuthProxy(&configv2.Config{Logger: &configv2.Logger{}}, nil, nil)
+	v.httpProxy = mockProxy
+
+	return v, mockProxy
 }
