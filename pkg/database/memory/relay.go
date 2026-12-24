@@ -54,7 +54,10 @@ func (r *RelayLocator) Delete(ctx context.Context, name, addr string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	d := r.data[name]
+	d, ok := r.data[name]
+	if !ok || d.Addr != addr {
+		return nil
+	}
 	delete(r.data, name)
 
 	select {
