@@ -40,6 +40,19 @@ type testServer struct {
 	caPrivateKey     crypto.PrivateKey
 	serverCert       *x509.Certificate
 	serverPrivateKey crypto.PrivateKey
+	// writeDelay delays returning from Write of the connection to the connector.
+	writeDelay time.Duration
+}
+
+type slowConn struct {
+	net.Conn
+	writeDelay time.Duration
+}
+
+func (c *slowConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	time.Sleep(c.writeDelay)
+	return n, err
 }
 
 func newTestServer(t *testing.T) *testServer {
@@ -63,11 +76,12 @@ func newTestServer(t *testing.T) *testServer {
 
 // connect connects the connector to the server. The returned channel is closed when Accept returns.
 func (s *testServer) connect(t *testing.T, name, backend string) <-chan struct{} {
-	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{{Certificate: [][]byte{s.serverCert.Raw}, PrivateKey: s.serverPrivateKey}},
 		ClientAuth:   tls.RequestClientCert,
 		NextProtos:   []string{ProtocolName},
-	})
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer l.Close()
 
@@ -79,7 +93,7 @@ func (s *testServer) connect(t *testing.T, name, backend string) <-chan struct{}
 			return
 		}
 		defer conn.Close()
-		tlsConn := conn.(*tls.Conn)
+		tlsConn := tls.Server(&slowConn{Conn: conn, writeDelay: s.writeDelay}, tlsConfig)
 		if err := tlsConn.Handshake(); err != nil {
 			return
 		}
@@ -171,6 +185,23 @@ func TestServer_DialUpstream(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, name+":hello\n", requireClosed(t, read, "No response from the backend of "+name))
 	}
+}
+
+func TestServer_DialUpstream_RespondedBeforeWaiting(t *testing.T) {
+	s := newTestServer(t)
+	s.writeDelay = 100 * time.Millisecond
+	s.connect(t, "test", startBackend(t, ""))
+	s.waitForRelay(t, "test", "")
+
+	t.Run("DialUpstream", func(t *testing.T) {
+		s.dial(t, "test")
+	})
+
+	t.Run("DialUpstreamForRelay", func(t *testing.T) {
+		_, w := io.Pipe()
+		_, _, err := s.DialUpstreamForRelay(t.Context(), "test", w, 1)
+		require.NoError(t, err)
+	})
 }
 
 func TestRelay_Close(t *testing.T) {

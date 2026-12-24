@@ -446,7 +446,7 @@ func (s *Server) DialUpstream(ctx context.Context, name string) (net.Conn, error
 	}
 	binary.BigEndian.PutUint32(id, uint32(i.Int64()))
 
-	ch := make(chan *dialSuccess)
+	ch := make(chan *dialSuccess, 1)
 	s.mu.Lock()
 	s.dials[uint32(i.Int64())] = ch
 	s.mu.Unlock()
@@ -490,7 +490,7 @@ func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.Wri
 	id := make([]byte, 4)
 	binary.BigEndian.PutUint32(id, dialId)
 
-	ch := make(chan *dialSuccess)
+	ch := make(chan *dialSuccess, 1)
 	s.mu.Lock()
 	s.dials[dialId] = ch
 	s.mu.Unlock()
