@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "connector",
@@ -19,6 +19,23 @@ go_library(
         "//pkg/rpc/rpcclient",
         "//pkg/stat",
         "@dev_f110_go_xerrors//:xerrors",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)
+
+go_test(
+    name = "connector_test",
+    srcs = ["connector_test.go"],
+    embed = [":connector"],
+    deps = [
+        "//pkg/cert",
+        "//pkg/config/configv2",
+        "//pkg/database/memory",
+        "//pkg/logger",
+        "//pkg/rpc",
+        "//pkg/rpc/rpcclient",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//:grpc",
     ],
 )

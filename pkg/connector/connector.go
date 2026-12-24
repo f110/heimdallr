@@ -300,8 +300,9 @@ type Server struct {
 	mu            sync.RWMutex
 	conns         map[string]*tls.Conn
 	dials         map[uint32]chan *dialSuccess
-	serveStreams  map[uint32]io.Writer
 	roundTrippers map[string]http.RoundTripper
+	// streams is the streams of each connection. The connector assigns the ID of the stream, so it is unique only in the connection.
+	streams map[net.Conn]map[uint32]io.WriteCloser
 }
 
 func NewServer(conf *configv2.Config, rpcConn *grpc.ClientConn, locator database.RelayLocator) *Server {
@@ -314,8 +315,8 @@ func NewServer(conf *configv2.Config, rpcConn *grpc.ClientConn, locator database
 		client:        c,
 		conns:         make(map[string]*tls.Conn),
 		dials:         make(map[uint32]chan *dialSuccess),
-		serveStreams:  make(map[uint32]io.Writer),
 		roundTrippers: make(map[string]http.RoundTripper),
+		streams:       make(map[net.Conn]map[uint32]io.WriteCloser),
 	}
 }
 
@@ -333,7 +334,7 @@ func (s *Server) Accept(_ *http.Server, conn *tls.Conn, _ http.Handler) {
 	name := conn.ConnectionState().PeerCertificates[0].Subject.CommonName
 
 	s.setUpstreamConn(name, conn)
-	defer s.deleteUpstreamConn(name)
+	defer s.deleteUpstreamConn(name, conn)
 
 	stat.Value.NewAgent()
 	defer stat.Value.RemoveAgent()
@@ -409,8 +410,11 @@ func (s *Server) Serve(conn net.Conn) error {
 			}
 			streamId := binary.BigEndian.Uint32(buf[:4])
 			s.mu.Lock()
-			c := s.serveStreams[streamId]
+			c, ok := s.streams[conn][streamId]
 			s.mu.Unlock()
+			if !ok {
+				continue
+			}
 			switch c.(type) {
 			case *tls.Conn:
 				// if c is *tls.Conn, then It's Relay connection.
@@ -458,12 +462,10 @@ func (s *Server) DialUpstream(ctx context.Context, name string) (net.Conn, error
 		return nil, xerrors.NewWithStack("connector: canceled")
 	case su := <-ch:
 		r, w := io.Pipe()
-		c := NewConn(conn, su.streamId, r, su.remoteAddr)
-
-		s.mu.Lock()
-		s.serveStreams[su.streamId] = w
-		s.mu.Unlock()
-		return c, nil
+		if !s.addStream(conn, su.streamId, w) {
+			return nil, xerrors.NewWithStack("connector: disconnected")
+		}
+		return NewConn(conn, su.streamId, r, su.remoteAddr), nil
 	}
 }
 
@@ -475,7 +477,7 @@ func (s *Server) dialUpstreamViaRelay(ctx context.Context, name string) (net.Con
 	return NewConnThroughRelay(ctx, conn)
 }
 
-func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.Writer, dialId uint32) (uint32, *net.TCPAddr, error) {
+func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.WriteCloser, dialId uint32) (uint32, *net.TCPAddr, error) {
 	b, ok := s.Config.AccessProxy.GetBackend(name)
 	if !ok {
 		return 0, nil, xerrors.NewWithStack("connector: backend not found")
@@ -503,9 +505,9 @@ func (s *Server) DialUpstreamForRelay(ctx context.Context, name string, w io.Wri
 	case <-ctx.Done():
 		return 0, nil, xerrors.NewWithStack("connector: canceled")
 	case su := <-ch:
-		s.mu.Lock()
-		s.serveStreams[su.streamId] = w
-		s.mu.Unlock()
+		if !s.addStream(conn, su.streamId, w) {
+			return 0, nil, xerrors.NewWithStack("connector: disconnected")
+		}
 		return su.streamId, su.remoteAddr, nil
 	}
 }
@@ -566,11 +568,26 @@ func (s *Server) setUpstreamConn(name string, conn *tls.Conn) {
 	defer s.mu.Unlock()
 
 	s.conns[name] = conn
+	s.streams[conn] = make(map[uint32]io.WriteCloser)
 }
 
-func (s *Server) deleteUpstreamConn(name string) {
+func (s *Server) deleteUpstreamConn(name string, conn *tls.Conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	delete(s.conns, name)
+	delete(s.streams, conn)
+}
+
+// addStream returns false if the connection is already closed.
+func (s *Server) addStream(conn net.Conn, streamId uint32, w io.WriteCloser) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	streams, ok := s.streams[conn]
+	if !ok {
+		return false
+	}
+	streams[streamId] = w
+	return true
 }
