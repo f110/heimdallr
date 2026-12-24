@@ -227,7 +227,6 @@ type Proxy struct {
 	internalPort       int
 	rpcPort            int
 	dashboardPort      int
-	vaultPort          int
 	internalToken      string
 	ca                 string
 	vaultCmd           *exec.Cmd
@@ -353,15 +352,6 @@ func NewProxy(t *testing.T, conds ...ProxyCond) (*Proxy, error) {
 		return nil, err
 	}
 
-	// The vault server will use two ports.
-	// One of the port is configurable via the command line argument.
-	// The other port is not configurable.
-	// The vault server listens to neighboring port on its own.
-	// So, we can't use the neighboring port of the vault.
-	vaultPort, err := netutil.FindUnusedPort()
-	if err != nil {
-		return nil, err
-	}
 	vaultRootToken := make([]byte, 32)
 	for i := range vaultRootToken {
 		vaultRootToken[i] = letters[mrand.Intn(len(letters))]
@@ -383,8 +373,6 @@ func NewProxy(t *testing.T, conds ...ProxyCond) (*Proxy, error) {
 		internalPort:     internalPort,
 		rpcPort:          rpcPort,
 		dashboardPort:    dashboardPort,
-		vaultPort:        vaultPort,
-		vaultAddr:        fmt.Sprintf("http://127.0.0.1:%d", vaultPort),
 		internalToken:    string(internalToken),
 		vaultRootToken:   string(vaultRootToken),
 	}
@@ -516,6 +504,12 @@ func (p *Proxy) ClearConf() bool {
 }
 
 func (p *Proxy) Reload(ctx context.Context) error {
+	if p.ca == "vault" && p.vaultCmd == nil {
+		if err := p.startVault(ctx); err != nil {
+			return err
+		}
+	}
+
 	if err := p.buildConfig(); err != nil {
 		return err
 	}
@@ -538,12 +532,6 @@ func (p *Proxy) Reload(ctx context.Context) error {
 		p.runningMockServers = nil
 
 		if err := p.stop(); err != nil {
-			return err
-		}
-	}
-
-	if p.ca == "vault" && p.vaultCmd == nil {
-		if err := p.startVault(ctx); err != nil {
 			return err
 		}
 	}
@@ -580,11 +568,18 @@ func (p *Proxy) Reload(ctx context.Context) error {
 }
 
 func (p *Proxy) startVault(ctx context.Context) error {
+	// Assign the port just before starting the server so that other processes are less likely to take it.
+	port, err := netutil.FindUnusedPort()
+	if err != nil {
+		return err
+	}
+	p.vaultAddr = fmt.Sprintf("http://127.0.0.1:%d", port)
+
 	cmd := exec.Command(
 		p.vaultBinaryPath,
 		"server",
 		"-dev",
-		fmt.Sprintf("-dev-listen-address=127.0.0.1:%d", p.vaultPort),
+		fmt.Sprintf("-dev-listen-address=127.0.0.1:%d", port),
 		fmt.Sprintf("-dev-root-token-id=%s", p.vaultRootToken),
 	)
 	cmd.Env = append(cmd.Env, fmt.Sprintf("HOME=%s", p.dir))
