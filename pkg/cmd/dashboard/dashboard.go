@@ -103,7 +103,7 @@ func (m *mainProcess) start() (fsm.State, error) {
 
 	m.dashboard = dashboardServer
 	if err := m.dashboard.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		fmt.Fprintf(os.Stderr, "%+v\n", err)
+		return fsm.UnknownState, err
 	}
 
 	return fsm.WaitState, nil
