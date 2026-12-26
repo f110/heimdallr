@@ -294,6 +294,27 @@ func TestServer_DialUpstream_BackendSendsFirst(t *testing.T) {
 	})
 }
 
+func TestServer_DialUpstream_Write(t *testing.T) {
+	const line = "hello\n"
+
+	s := newTestServer(t)
+	s.connect(t, "test", startBackend(t, ""))
+	s.waitForRelay(t, "test", "")
+
+	for name, dial := range map[string]func(*testing.T, string) net.Conn{
+		"Direct":        s.dial,
+		"Through relay": s.dialThroughRelay,
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := dial(t, "test")
+			n, err := conn.Write([]byte(line))
+			require.NoError(t, err)
+			assert.Equal(t, len(line), n)
+			assert.Equal(t, line, readLine(t, conn))
+		})
+	}
+}
+
 func TestServer_DialUpstream_Canceled(t *testing.T) {
 	s := newTestServer(t)
 	s.writeDelay = 100 * time.Millisecond
