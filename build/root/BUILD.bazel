@@ -17,7 +17,7 @@ filegroup(
 # gazelle:resolve go go.f110.dev/heimdallr/pkg/dashboard //pkg/dashboard
 
 template_string(
-    name = "release_message",
+    name = "release_message_base",
     data = {
         "version": VERSION,
         "proxy_repository": CONTAINER_IMAGE_REPOSITORIES["proxy"],
@@ -27,6 +27,17 @@ template_string(
         "operator_repository": CONTAINER_IMAGE_REPOSITORIES["operator"],
     },
     template = RELEASE_MESSAGE,
+)
+
+# The upgrade notes are added to the release message only when the file for the minor version of VERSION exists.
+genrule(
+    name = "release_message",
+    srcs = [":release_message_base"] + glob(
+        ["docs/upgrade-notes/%s.md" % ".".join(VERSION.split(".")[:2])],
+        allow_empty = True,
+    ),
+    outs = ["release_message.md"],
+    cmd = "for f in $(SRCS); do cat $$f; echo; done > $@",
 )
 
 prepare_release_assets(

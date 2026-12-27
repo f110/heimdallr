@@ -187,6 +187,22 @@ After running bootstrap command, build and run.
 
 All dependent libraries are included in the repository.
 
+Release
+=========
+
+Before creating the release branch, do the following on the master branch.
+
+#. Set ``RecommendedVersion`` in ``pkg/k8s/api/etcd/register.go`` to the etcd version recommended for the release
+#. Add ``docs/upgrade-notes/vX.Y.md`` if the users have to know something before upgrading. The content is added to the release note of that minor version
+
+After publishing the stable release, run the following command on the master branch and commit the changes.
+It updates ``PREVIOUS_RELEASE``, ``PREVIOUS_RELEASE_ETCD_VERSION`` and ``PREVIOUS_RELEASE_MANIFEST_SHA256`` in ``build/root/RELEASE.bzl``.
+The e2e test upgrades the operator from this release.
+
+.. code:: console
+
+    $ make update-previous-release VERSION=v0.18.0
+
 Connector
 ===========
 
