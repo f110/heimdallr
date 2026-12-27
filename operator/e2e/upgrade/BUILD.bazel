@@ -1,0 +1,38 @@
+load("@rules_go//go:def.bzl", "go_test")
+load("//:RELEASE.bzl", "PREVIOUS_RELEASE", "PREVIOUS_RELEASE_ETCD_VERSION")
+load("//operator/e2e:def.bzl", "E2E_ARGS", "E2E_DATA")
+
+go_test(
+    name = "upgrade_test",
+    timeout = "eternal",
+    srcs = [
+        "main_test.go",
+        "upgrade_test.go",
+    ],
+    args = E2E_ARGS + [
+        "-previous-release-manifest=$(location @heimdallr_previous_release_manifest//file)",
+        "-previous-release-version=" + PREVIOUS_RELEASE,
+        "-previous-release-etcd-version=" + PREVIOUS_RELEASE_ETCD_VERSION,
+    ],
+    data = E2E_DATA + ["@heimdallr_previous_release_manifest//file"],
+    rundir = ".",
+    # The sandbox stages the OCI layout as a tree of symlinks and go-containerregistry refuses to
+    # read a blob that is a symlink.
+    tags = [
+        "e2e",
+        "no-sandbox",
+    ],
+    deps = [
+        "//operator/e2e/e2eutil",
+        "//operator/e2e/framework",
+        "//pkg/config/configv2",
+        "//pkg/k8s",
+        "//pkg/k8s/api/etcd",
+        "//pkg/k8s/api/etcdv1alpha2",
+        "//pkg/k8s/api/proxy",
+        "//pkg/k8s/api/proxyv1alpha2",
+        "//pkg/logger",
+        "//pkg/testing/btesting",
+        "@io_k8s_client_go//rest",
+    ],
+)

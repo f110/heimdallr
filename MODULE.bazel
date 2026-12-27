@@ -148,6 +148,9 @@ vault_ext.download(
 )
 use_repo(vault_ext, "vault_110", "vault_latest")
 
+previous_release = use_extension("//build/rules/release:module.bzl", "previous_release_extension")
+use_repo(previous_release, "heimdallr_previous_release_manifest")
+
 jq_toolchains = use_extension("@jq.bzl//jq:extensions.bzl", "toolchains")
 use_repo(jq_toolchains, "jq_toolchains")
 
