@@ -8,6 +8,7 @@ go_library(
         "github.go",
         "manifest.go",
         "prepare.go",
+        "previous.go",
     ],
     importpath = "go.f110.dev/heimdallr/pkg/cmd/release",
     visibility = ["//visibility:public"],
@@ -33,6 +34,7 @@ go_test(
         "create_test.go",
         "github_test.go",
         "prepare_test.go",
+        "previous_test.go",
     ],
     embed = [":release"],
     deps = [

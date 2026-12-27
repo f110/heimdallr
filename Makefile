@@ -86,10 +86,14 @@ push:
 tag-container:
 	$(BAZEL) query 'kind(sh_binary, //container/...)' | xargs -n1 $(BAZEL) run --stamp
 
+update-previous-release:
+	$(BAZEL) run //cmd/release -- update-previous --repo f110/heimdallr --version $(VERSION) --release-file $(CURDIR)/build/root/RELEASE.bzl
+	$(BAZEL) mod tidy
+
 run-e2e:
 	$(BAZEL) test --config e2e //operator/e2e/test:test_test //operator/e2e/upgrade:upgrade_test
 
 migrate:
 	$(BAZEL) run @dev_f110_protoc_ddl//cmd/migrate -- --schema $(CURDIR)/pkg/database/mysql/entity/schema.sql --driver mysql --dsn "$(DSN)" --execute
 
-.PHONY: run run-dashboard run-dashboard-front run-operator test update-deps gen generate-deploy-manifests gen-operator push run-e2e migrate
+.PHONY: run run-dashboard run-dashboard-front run-operator test update-deps gen generate-deploy-manifests gen-operator push update-previous-release run-e2e migrate
