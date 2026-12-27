@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"go.f110.dev/heimdallr/pkg/cert"
+	"go.f110.dev/heimdallr/pkg/k8s"
 )
 
 const testAllInOneManifest = `apiVersion: v1
@@ -111,6 +112,73 @@ webhooks:
       path: /validate
     caBundle: Y2E=
 `
+
+func TestKeepWebhookCertificate(t *testing.T) {
+	const newManifest = `apiVersion: v1
+kind: Secret
+metadata:
+  name: webhook-cert
+  namespace: heimdallr
+stringData:
+  webhook.crt: new-cert
+  webhook.key: new-key
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: other
+  namespace: heimdallr
+stringData:
+  password: secret
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: proxies.proxy.f110.dev
+spec:
+  conversion:
+    strategy: Webhook
+    webhook:
+      clientConfig:
+        caBundle: bmV3
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backends.proxy.f110.dev
+spec:
+  group: proxy.f110.dev
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: heimdallr-operator-webhook
+webhooks:
+- name: heimdallr.f110.dev
+  clientConfig:
+    caBundle: bmV3
+`
+	current, err := k8s.LoadUnstructuredFromString([]byte(testAllInOneManifest))
+	require.NoError(t, err)
+	objs, err := k8s.LoadUnstructuredFromString([]byte(newManifest))
+	require.NoError(t, err)
+
+	require.NoError(t, KeepWebhookCertificate(objs, current))
+
+	require.Len(t, objs, 5)
+	assert.Equal(t, map[string]any{"webhook.crt": "cert", "webhook.key": "key"}, objs[0].Object["stringData"])
+	assert.Equal(t, map[string]any{"password": "secret"}, objs[1].Object["stringData"])
+	caBundle, _, _ := unstructured.NestedString(objs[2].Object, "spec", "conversion", "webhook", "clientConfig", "caBundle")
+	assert.Equal(t, "Y2E=", caBundle)
+	_, ok, _ := unstructured.NestedMap(objs[3].Object, "spec", "conversion")
+	assert.False(t, ok)
+	webhooks, _, _ := unstructured.NestedSlice(objs[4].Object, "webhooks")
+	require.Len(t, webhooks, 1)
+	caBundle, _, _ = unstructured.NestedString(webhooks[0].(map[string]any), "clientConfig", "caBundle")
+	assert.Equal(t, "Y2E=", caBundle)
+
+	assert.Error(t, KeepWebhookCertificate(objs, nil))
+}
 
 func TestNamespacedOperatorManifest(t *testing.T) {
 	caCert, caKey, err := cert.CreateCertificateAuthority("test", "", "", "", "ecdsa")

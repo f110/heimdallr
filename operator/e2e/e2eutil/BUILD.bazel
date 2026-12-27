@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "e2eutil",
     srcs = [
+        "deployment.go",
         "etcdcluster.go",
         "id.go",
         "operator.go",
@@ -46,12 +47,19 @@ go_library(
 
 go_test(
     name = "e2eutil_test",
-    srcs = ["operator_test.go"],
+    srcs = [
+        "deployment_test.go",
+        "operator_test.go",
+    ],
     embed = [":e2eutil"],
     deps = [
         "//pkg/cert",
+        "//pkg/k8s",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@io_k8s_api//apps/v1:apps",
+        "@io_k8s_api//core/v1:core",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
     ],
 )
