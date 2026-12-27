@@ -1,39 +1,7 @@
 load("@rules_go//go:def.bzl", "go_test")
-load("//build/rules:release.bzl", "prepare_release_assets")
+load("//operator/e2e:def.bzl", "E2E_ARGS", "E2E_DATA")
 
 # gazelle:exclude proxy-restore_test.go
-
-K8S_CLUSTER_VERSION = "v1.35.8"
-
-E2E_ARGS = [
-    "-test.v=true",
-    "-crd=$(location //operator/config/crd:crd)",
-    "-cluster-version=" + K8S_CLUSTER_VERSION,
-    "-kind-file=$(location @kind//:file)",
-    "-proxy-image=container/proxy",
-    "-rpc-image=container/rpcserver",
-    "-dashboard-image=container/dashboard",
-    "-operator-image=container/operator",
-    "-all-in-one-manifest=$(location :release_assets)",
-]
-
-E2E_DATA = [
-    ":release_assets",
-    "//container:dashboard",
-    "//container:operator",
-    "//container:proxy",
-    "//container:rpcserver",
-    "//operator/config/crd",
-    "@kind//:file",
-]
-
-prepare_release_assets(
-    name = "release_assets",
-    srcs = ["//operator/deploy/e2e:all-in-one"],
-    ca_cert = "//operator:webhook_ca.crt",
-    ca_key = "//operator:webhook_ca.key",
-    webhook_cert_assets = ["//operator/deploy/e2e:all-in-one"],
-)
 
 go_test(
     name = "test_test",
