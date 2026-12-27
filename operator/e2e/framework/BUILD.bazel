@@ -18,6 +18,7 @@ go_library(
         "//pkg/k8s/kind",
         "//pkg/k8s/registry",
         "//pkg/k8s/thirdpartyapi/cert-manager/metav1",
+        "//pkg/poll",
         "//pkg/testing/btesting",
         "@dev_f110_go_xerrors//:xerrors",
         "@dev_f110_kubeproto//go/apis/metav1",

@@ -71,6 +71,20 @@ func EtcdDataStore(object any) {
 	}
 }
 
+func EtcdVersion(v string) k8sfactory.Trait {
+	return func(object any) {
+		p, ok := object.(*proxyv1alpha2.Proxy)
+		if !ok {
+			return
+		}
+
+		if p.Spec.DataStore == nil || p.Spec.DataStore.Etcd == nil {
+			return
+		}
+		p.Spec.DataStore.Etcd.Version = v
+	}
+}
+
 func EtcdBackup(interval, maxBackups int) k8sfactory.Trait {
 	return func(object any) {
 		p, ok := object.(*proxyv1alpha2.Proxy)
