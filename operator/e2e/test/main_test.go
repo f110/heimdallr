@@ -1,22 +1,16 @@
 package test
 
 import (
-	"context"
 	"flag"
 	"log"
 	"math/rand"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 
 	"go.f110.dev/heimdallr/operator/e2e/e2eutil"
 	"go.f110.dev/heimdallr/operator/e2e/framework"
 	"go.f110.dev/heimdallr/pkg/config/configv2"
-	"go.f110.dev/heimdallr/pkg/k8s"
-	"go.f110.dev/heimdallr/pkg/k8s/controllers"
-	"go.f110.dev/heimdallr/pkg/k8s/kind"
-	"go.f110.dev/heimdallr/pkg/k8s/registry"
 	"go.f110.dev/heimdallr/pkg/logger"
 )
 
@@ -26,90 +20,6 @@ var (
 
 func init() {
 	framework.Flags(flag.CommandLine)
-}
-
-func setupSuite(id string) (*kind.Cluster, error) {
-	k8sCluster, err := kind.NewCluster(framework.Config.KindFile, "e2e-"+id, "")
-	if err != nil {
-		return nil, err
-	}
-	if err := k8sCluster.Create(framework.Config.ClusterVersion, 3); err != nil {
-		log.Fatalf("Could not create a cluster: %v", err)
-	}
-	kubeConfig := k8sCluster.KubeConfig()
-	log.Printf("KubeConfig: %s", kubeConfig)
-
-	cfg, err := k8sCluster.RESTConfig()
-	if err != nil {
-		return nil, err
-	}
-	RESTConfig = cfg
-
-	if err := k8sCluster.WaitReady(context.TODO()); err != nil {
-		return nil, err
-	}
-	if framework.Config.ProxyImage != "" ||
-		framework.Config.RPCImage != "" ||
-		framework.Config.DashboardImage != "" ||
-		framework.Config.OperatorImage != "" {
-		if err := registry.Install(cfg, "operator-e2e"); err != nil {
-			return nil, err
-		}
-		if err := k8sCluster.ConfigureRegistryMirror(registry.MirrorHost, registry.NodePort); err != nil {
-			return nil, err
-		}
-
-		images := []*registry.ContainerImage{
-			{
-				Layout:     framework.Config.ProxyImage,
-				Repository: controllers.ProxyImageRepository,
-				Tag:        "e2e",
-			},
-			{
-				Layout:     framework.Config.RPCImage,
-				Repository: controllers.RPCServerImageRepository,
-				Tag:        "e2e",
-			},
-			{
-				Layout:     framework.Config.DashboardImage,
-				Repository: controllers.DashboardImageRepository,
-				Tag:        "e2e",
-			},
-			{
-				Layout:     framework.Config.OperatorImage,
-				Repository: "ghcr.io/f110/heimdallr/operator",
-				Tag:        "e2e",
-			},
-		}
-		if err := registry.Push(context.TODO(), cfg, kind.NodePlatform(), images...); err != nil {
-			log.Fatal(err)
-		}
-
-		framework.Config.ProxyVersion = "e2e"
-	}
-
-	if err := kind.InstallCertManager(cfg, "operator-e2e"); err != nil {
-		return nil, err
-	}
-	if err := kind.InstallMinIO(cfg, "operator-e2e"); err != nil {
-		return nil, err
-	}
-
-	if err := k8sCluster.Apply(framework.Config.AllInOneManifest, "e2e"); err != nil {
-		return nil, err
-	}
-	crds, err := k8s.ReadCRDFile(framework.Config.AllInOneManifest)
-	if err != nil {
-		return nil, err
-	}
-	if err := k8s.WaitForReadyWebhook(cfg, crds); err != nil {
-		return nil, err
-	}
-	if err := e2eutil.WaitForWebhookReachable(context.TODO(), cfg, metav1.NamespaceDefault); err != nil {
-		return nil, err
-	}
-
-	return k8sCluster, nil
 }
 
 func TestMain(m *testing.M) {
@@ -133,15 +43,21 @@ func TestMain(m *testing.M) {
 
 	log.Printf("%+v", framework.Config)
 
-	var k8sCluster *kind.Cluster
-	if v, err := setupSuite(id); err != nil {
+	k8sCluster, cfg, err := framework.SetupCluster(id)
+	if err != nil {
 		log.Fatalf("%+v", err)
-	} else {
-		k8sCluster = v
+	}
+	RESTConfig = cfg
+	manifest, err := framework.LoadManifest(framework.Config.AllInOneManifest)
+	if err != nil {
+		log.Fatalf("%+v", err)
+	}
+	if err := framework.InstallOperator(cfg, manifest); err != nil {
+		log.Fatalf("%+v", err)
 	}
 
 	defer func() {
-		if k8sCluster != nil && !framework.Config.Retain {
+		if !framework.Config.Retain {
 			if err := k8sCluster.Delete(); err != nil {
 				log.Fatalf("Could not delete a cluster: %v", err)
 			}

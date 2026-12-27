@@ -6,27 +6,39 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
 	"go.f110.dev/kubeproto/go/apis/metav1"
+	"go.f110.dev/xerrors"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8smetav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
 	"go.f110.dev/heimdallr/operator/e2e/e2eutil"
+	"go.f110.dev/heimdallr/pkg/k8s"
 	"go.f110.dev/heimdallr/pkg/k8s/api/etcd"
 	"go.f110.dev/heimdallr/pkg/k8s/api/etcdv1alpha2"
 	"go.f110.dev/heimdallr/pkg/k8s/api/proxy"
 	"go.f110.dev/heimdallr/pkg/k8s/api/proxyv1alpha2"
 	"go.f110.dev/heimdallr/pkg/k8s/client"
+	"go.f110.dev/heimdallr/pkg/k8s/controllers"
 	"go.f110.dev/heimdallr/pkg/k8s/k8sfactory"
+	"go.f110.dev/heimdallr/pkg/k8s/kind"
+	"go.f110.dev/heimdallr/pkg/k8s/registry"
 	certmanagermetav1 "go.f110.dev/heimdallr/pkg/k8s/thirdpartyapi/cert-manager/metav1"
 	"go.f110.dev/heimdallr/pkg/testing/btesting"
 )
+
+// fieldManager is the field manager for the dependencies of the operator.
+const fieldManager = "operator-e2e"
 
 var Config = &ConfigStruct{}
 
@@ -97,6 +109,101 @@ func Flags(fs *flag.FlagSet) {
 	fs.StringVar(&Config.AllInOneManifest, "all-in-one-manifest", "", "Manifest file for operator")
 	fs.BoolVar(&Config.Step, "step", false, "Step execution")
 	fs.BoolVar(&Config.Retain, "retain", false, "Do not delete cluster after test")
+}
+
+// SetupCluster creates the kind cluster and installs the dependencies of the operator (registry, cert-manager and MinIO).
+// The images specified by the flags are pushed to the registry as the tag e2e.
+func SetupCluster(id string) (*kind.Cluster, *rest.Config, error) {
+	k8sCluster, err := kind.NewCluster(Config.KindFile, "e2e-"+id, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := k8sCluster.Create(Config.ClusterVersion, 3); err != nil {
+		return nil, nil, err
+	}
+	log.Printf("KubeConfig: %s", k8sCluster.KubeConfig())
+
+	cfg, err := k8sCluster.RESTConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := k8sCluster.WaitReady(context.TODO()); err != nil {
+		return nil, nil, err
+	}
+	if Config.ProxyImage != "" || Config.RPCImage != "" || Config.DashboardImage != "" || Config.OperatorImage != "" {
+		if err := registry.Install(cfg, fieldManager); err != nil {
+			return nil, nil, err
+		}
+		if err := k8sCluster.ConfigureRegistryMirror(registry.MirrorHost, registry.NodePort); err != nil {
+			return nil, nil, err
+		}
+
+		images := []*registry.ContainerImage{
+			{Layout: Config.ProxyImage, Repository: controllers.ProxyImageRepository, Tag: "e2e"},
+			{Layout: Config.RPCImage, Repository: controllers.RPCServerImageRepository, Tag: "e2e"},
+			{Layout: Config.DashboardImage, Repository: controllers.DashboardImageRepository, Tag: "e2e"},
+			{Layout: Config.OperatorImage, Repository: "ghcr.io/f110/heimdallr/operator", Tag: "e2e"},
+		}
+		if err := registry.Push(context.TODO(), cfg, kind.NodePlatform(), images...); err != nil {
+			return nil, nil, err
+		}
+
+		Config.ProxyVersion = "e2e"
+	}
+
+	if err := kind.InstallCertManager(cfg, fieldManager); err != nil {
+		return nil, nil, err
+	}
+	if err := kind.InstallMinIO(cfg, fieldManager); err != nil {
+		return nil, nil, err
+	}
+
+	return k8sCluster, cfg, nil
+}
+
+// LoadManifest reads the all-in-one manifest.
+func LoadManifest(file string) (k8s.Objects, error) {
+	buf, err := os.ReadFile(file)
+	if err != nil {
+		return nil, xerrors.WithStack(err)
+	}
+
+	return k8s.LoadUnstructuredFromString(buf)
+}
+
+// InstallOperator applies the manifest and waits until the webhook of the operator in the manifest becomes reachable.
+// If the operator is already installed, it will be upgraded.
+func InstallOperator(cfg *rest.Config, manifest k8s.Objects) error {
+	coreClient, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return xerrors.WithStack(err)
+	}
+	if err := manifest.Apply(cfg, "e2e"); err != nil {
+		return err
+	}
+
+	// The webhook has to be checked after the rollout because the old operator also responds to it.
+	for _, v := range manifest {
+		if v.GetKind() != "Deployment" {
+			continue
+		}
+		d := &appsv1.Deployment{}
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(v.Object, d); err != nil {
+			return xerrors.WithStack(err)
+		}
+		if err := e2eutil.WaitForRollout(context.TODO(), coreClient, d.Namespace, d.Name, d.Spec.Template.Spec.Containers[0].Image, 10*time.Minute); err != nil {
+			return err
+		}
+	}
+	crds, err := manifest.SelectCustomResourceDefinitions()
+	if err != nil {
+		return err
+	}
+	if err := k8s.WaitForReadyWebhook(cfg, crds); err != nil {
+		return err
+	}
+
+	return e2eutil.WaitForWebhookReachable(context.TODO(), cfg, metav1.NamespaceDefault)
 }
 
 type Framework struct {
