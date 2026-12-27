@@ -42,8 +42,6 @@ import (
 )
 
 const (
-	EtcdVersion = "v3.4.8"
-
 	ProxyImageRepository       = "ghcr.io/f110/heimdallr/proxy"
 	defaultImageTag            = "latest"
 	RPCServerImageRepository   = "ghcr.io/f110/heimdallr/rpcserver"
@@ -448,7 +446,7 @@ func (r *HeimdallrProxy) EtcdCluster() (*etcdv1alpha2.EtcdCluster, *monitoringv1
 }
 
 func (r *HeimdallrProxy) newEtcdCluster() *etcdv1alpha2.EtcdCluster {
-	etcdVersion := EtcdVersion
+	etcdVersion := etcd.RecommendedVersion
 	if r.Spec.DataStore != nil && r.Spec.DataStore.Etcd != nil && r.Spec.DataStore.Etcd.Version != "" {
 		etcdVersion = r.Spec.DataStore.Etcd.Version
 	}

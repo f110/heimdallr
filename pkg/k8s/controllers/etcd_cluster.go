@@ -171,7 +171,7 @@ func (c *EtcdCluster) EtcdVersion() string {
 	if c.Spec.Version != "" {
 		return c.Spec.Version
 	} else {
-		return defaultEtcdVersion
+		return etcd.RecommendedVersion
 	}
 }
 
@@ -494,7 +494,7 @@ func (c *EtcdCluster) DefragmentCronJobName() string {
 // AllMembers returns all members of etcd, regardless of status
 func (c *EtcdCluster) AllMembers() []*EtcdMember {
 	c.podsOnce.Do(func() {
-		etcdVersion := defaultEtcdVersion
+		etcdVersion := etcd.RecommendedVersion
 		if c.Spec.Version != "" {
 			etcdVersion = c.Spec.Version
 		}
@@ -611,7 +611,7 @@ func (c *EtcdCluster) ShouldUpdate(pod *corev1.Pod) bool {
 	}
 
 	etcdVersion := pod.Labels[etcd.LabelNameEtcdVersion]
-	if (c.Spec.Version != "" && etcdVersion != c.Spec.Version) || (c.Spec.Version == "" && etcdVersion != defaultEtcdVersion) {
+	if (c.Spec.Version != "" && etcdVersion != c.Spec.Version) || (c.Spec.Version == "" && etcdVersion != etcd.RecommendedVersion) {
 		c.log.Debug("Older version", slog.String("pod.name", pod.Name), slog.String("version", etcdVersion))
 		return true
 	}

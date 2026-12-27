@@ -46,8 +46,6 @@ import (
 )
 
 const (
-	defaultEtcdVersion = "v3.5.1"
-
 	// maxReportedRemoveError is the maximum number of the errors that the rotation of backup files reports.
 	// The rotation can fail to delete a lot of objects at once. Reporting all of them floods the log and the event.
 	maxReportedRemoveError = 10

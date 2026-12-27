@@ -6,6 +6,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"go.f110.dev/heimdallr/pkg/config/configv2"
+	"go.f110.dev/heimdallr/pkg/k8s/api/etcd"
 	"go.f110.dev/heimdallr/pkg/k8s/api/proxyv1alpha2"
 	"go.f110.dev/heimdallr/pkg/k8s/client/versioned/scheme"
 	"go.f110.dev/heimdallr/pkg/k8s/k8sfactory"
@@ -65,7 +66,7 @@ func EtcdDataStore(object any) {
 
 	p.Spec.DataStore = &proxyv1alpha2.ProxyDataStoreSpec{
 		Etcd: &proxyv1alpha2.ProxyDataStoreEtcdSpec{
-			Version: "v3.4.8",
+			Version: etcd.RecommendedVersion,
 		},
 	}
 }
