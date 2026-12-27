@@ -18,6 +18,7 @@ func releaseCmd(args []string) error {
 	release.Create(rootCmd)
 	release.Container(rootCmd)
 	release.ManifestCleaner(rootCmd)
+	release.UpdatePrevious(rootCmd)
 
 	return rootCmd.Execute(args)
 }
