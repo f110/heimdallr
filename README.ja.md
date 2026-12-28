@@ -1,11 +1,8 @@
-===================
-heimdallr
-===================
+# heimdallr
 
 ゼロトラストネットワークに基づいた認証プロキシ
 
-機能
-======
+## 機能
 
 * OpenID Connectによる認証
 * HTTPだけではなくSSHへもプロキシ可
@@ -14,52 +11,45 @@ heimdallr
 * RBACによるユーザーの権限管理
 * 専用オペレータにより Kubernetes へのデプロイが簡単
 
-設定
-=====
+## 設定
 
 設定はYAMLファイルで行います。
 
 4つの設定ファイルからなり、起動引数に設定したファイルに残りの3つのファイルのパスを定義します。
 
-config.yaml
----------------
+### config.yaml
 
 Listenするポートや使用する Identity Provider などを設定します。
 
-`config_debug.yaml <./config_debug.yaml>`_ がローカルでの開発用の設定ファイルです。
+[config_debug.yaml](./config_debug.yaml) がローカルでの開発用の設定ファイルです。
 
 次の3つのファイルは config.yaml でファイルパスを定義します。
 
-proxies.yaml
----------------
+### proxies.yaml
 
 バックエンドのサーバーを定義します。
 
-設定例は `開発用のproxies.yaml <./proxies.yaml>`_ を参照してください。
+設定例は [開発用のproxies.yaml](./proxies.yaml) を参照してください。
 
-roles.yaml
-------------
+### roles.yaml
 
 ロールを定義します。
 
-`roles.yaml <roles.yaml>`_ を参照してください。
+[roles.yaml](roles.yaml) を参照してください。
 
-rpc_permissions.yaml
------------------------
+### rpc_permissions.yaml
 
 RPCへの権限を定義します。
 
-`rpc_permissions.yaml <./rpc_permissions.yaml>`_ を参照してください。
+[rpc_permissions.yaml](./rpc_permissions.yaml) を参照してください。
 
-デプロイ
-=========
+## デプロイ
 
 オペレータを使って Kubernetes 上にデプロイすることが想定して作られています。
 
 ベアメタル上へもデプロイすることは可能ですが、オペレータを利用し Kubernetes へデプロイすることを強くおすすめします。
 
-コネクタ
-=============
+## コネクタ
 
 バックエンドがNATの背後にいる場合はコネクタを利用することによってプロキシが可能になります。
 
@@ -78,24 +68,21 @@ RPCへの権限を定義します。
 コネクタが利用する秘密鍵は該当ホストの外に出す必要はありません。
 該当ホストの外に送信しないように気をつけてください。
 
-リファレンス
-==============
+## リファレンス
 
 BeyondCorp by Google.
 
-* `BeyondCorp: A New Approach to Enterprise Security <https://ai.google/research/pubs/pub43231>`_
-* `BeyondCorp: Design to Deployment at Google <https://ai.google/research/pubs/pub44860>`_
-* `BeyondCorp: The Access Proxy <https://ai.google/research/pubs/pub45728>`_
-* `Migrating to BeyondCorp: Maintainig Productivity While Improving Security <https://ai.google/research/pubs/pub46134>`_
-* `BeyondCorp: The User Experience <https://ai.google/research/pubs/pub46366>`_
-* `BeyondCorp 6: Building a Health Fleet <https://ai.google/research/pubs/pub47356>`_
+* [BeyondCorp: A New Approach to Enterprise Security](https://ai.google/research/pubs/pub43231)
+* [BeyondCorp: Design to Deployment at Google](https://ai.google/research/pubs/pub44860)
+* [BeyondCorp: The Access Proxy](https://ai.google/research/pubs/pub45728)
+* [Migrating to BeyondCorp: Maintainig Productivity While Improving Security](https://ai.google/research/pubs/pub46134)
+* [BeyondCorp: The User Experience](https://ai.google/research/pubs/pub46366)
+* [BeyondCorp 6: Building a Health Fleet](https://ai.google/research/pubs/pub47356)
 
-LICENSE
-===========
+## LICENSE
 
 MIT
 
-Author
-=========
+## Author
 
 Fumihiro Ito <fmhrit@gmail.com>
