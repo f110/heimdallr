@@ -1,6 +1,8 @@
 load("//build/rules/kind:assets.bzl", "KIND_ASSETS")
 
-BUILD_FILE = """filegroup(name = "file", srcs = [\"{file}\"], visibility = [\"//visibility:public\"])
+BUILD_FILE = """load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+filegroup(name = "file", srcs = [\"{file}\"], visibility = [\"//visibility:public\"])
 sh_binary(name = "bin", srcs = [":file"], visibility = ["//visibility:public"])
 """
 

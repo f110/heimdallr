@@ -1,3 +1,8 @@
+BUILD_FILE = """load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+sh_binary(name = "bin", srcs = ["vault"], visibility = ["//visibility:public"])
+"""
+
 VAULT_ASSETS = {
     "1.12.0": {
         "linux": {
@@ -149,7 +154,7 @@ def _vault_binary_impl(ctx):
         type = "zip",
     )
 
-    ctx.file("BUILD.bazel", "sh_binary(name = \"bin\", srcs = [\"vault\"], visibility = [\"//visibility:public\"])")
+    ctx.file("BUILD.bazel", BUILD_FILE)
 
 vault_binary = repository_rule(
     implementation = _vault_binary_impl,

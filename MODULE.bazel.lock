@@ -326,7 +326,7 @@
   "moduleExtensions": {
     "//build/rules/kind:module.bzl%kind_extension": {
       "general": {
-        "bzlTransitiveDigest": "n3ejceJqBVZZHsPkEkhHjuJCZnx/OgwTYUc5+l6GDOw=",
+        "bzlTransitiveDigest": "DG2tWRFRk+lniedxux5IdcZYPEbvGxxGf7tleTAYmhA=",
         "usagesDigest": "PsVUFwDAhAbibSXry4VcmLbLL6p0rug9G2hp/eVjRvQ=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
@@ -396,7 +396,7 @@
     },
     "//build/rules/vault:module.bzl%vault_extension": {
       "general": {
-        "bzlTransitiveDigest": "AGx4cMRFk0FFuXt/87BpebX2FFmZGRp23ekGNjNN3eY=",
+        "bzlTransitiveDigest": "hKkp4OrxYawJeeS2V0yNbKIxFKCx/1vYrQSgh1Nboak=",
         "usagesDigest": "ut5GWmgnch6YlRE2yM9MMaj4vmO+koa7aq/CuZZftoE=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},

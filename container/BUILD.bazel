@@ -1,5 +1,6 @@
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//:RELEASE.bzl", "RELEASE_MESSAGE", "VERSION")
 load("//container:repo.bzl", "CONTAINER_IMAGE_REPOSITORIES", "REGISTRY")
 load("//container:util.bzl", "container_image")

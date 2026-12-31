@@ -1,4 +1,5 @@
 load("@gazelle//:def.bzl", "gazelle")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//:RELEASE.bzl", "ASSET_FILES", "RELEASE_BRANCH", "RELEASE_MESSAGE", "VERSION")
 load("//build/rules:release.bzl", "github_release", "prepare_release_assets", "template_string")
 load("//container:repo.bzl", "CONTAINER_IMAGE_REPOSITORIES")
