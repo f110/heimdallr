@@ -1,0 +1,5 @@
+platform(
+    name = "host_without_cgo",
+    constraint_values = ["@rules_go//go/toolchain:cgo_off"],
+    parents = ["@platforms//host"],
+)
